@@ -41,9 +41,8 @@ const en = {
   // --- footer ----------------------------------------------------------------
   'footer.unsubscribe': 'Unsubscribe',
   // --- preference centre defaults --------------------------------------------
-  'preferences.headline': 'Choose what you hear about',
-  'preferences.body':
-    'Pick the emails you want. You can change this at any time, and unsubscribing from everything is always one click away.',
+  'preferences.headline': 'Choose your emails',
+  'preferences.body': 'Pick the emails you want. You can change this at any time.',
   'preferences.topic.product.name': 'Product updates',
   'preferences.topic.product.description':
     'New features and changes that affect how you use the product.',
@@ -70,9 +69,8 @@ const ja: Catalog = {
   'unsubscribe.done.body':
     '今後、この送信元からのメールは届きません。すでに配信準備中のメールは、届く場合があります。',
   'footer.unsubscribe': '配信停止はこちら',
-  'preferences.headline': '受け取るメールを選択してください',
-  'preferences.body':
-    '受け取りたいメールを選んでください。設定はいつでも変更できます。すべての配信を停止することも、ワンクリックでできます。',
+  'preferences.headline': '受け取るメールを選択',
+  'preferences.body': '受け取りたいメールを選んでください。いつでも変更できます。',
   'preferences.topic.product.name': '製品のお知らせ',
   'preferences.topic.product.description': '新機能や、ご利用方法に関わる変更をお知らせします。',
   'preferences.topic.news.name': '会社からのお知らせ',

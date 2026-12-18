@@ -42,11 +42,11 @@ describe('recipient settings', () => {
 
   it('choose the language of the preference-centre defaults', async () => {
     const { patch, centre } = await owner()
-    expect((await centre()).headline).toBe('Choose what you hear about')
+    expect((await centre()).headline).toBe('Choose your emails')
 
     await patch({ recipient_locale: 'ja' })
     const ja = await centre()
-    expect(ja.headline).toBe('受け取るメールを選択してください')
+    expect(ja.headline).toBe('受け取るメールを選択')
     expect(ja.topics.map((topic) => topic.name)).toEqual(['製品のお知らせ', '会社からのお知らせ'])
   })
 
