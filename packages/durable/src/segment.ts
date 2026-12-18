@@ -1,3 +1,4 @@
+import { boundarySweep } from '@mailysend/segments'
 import { Actor } from './base.ts'
 
 /**
@@ -61,22 +62,63 @@ export class SegmentActor extends Actor {
     const expiredHourStart = new Date(expiredHourEnd.getTime() - 3600_000)
 
     for (const registration of registrations) {
-      for (const window of registration.timeWindows) {
-        // A `last_open_at > now - 30d` predicate stops matching for contacts
-        // whose last open was in the hour 30 days ago. That is the range.
-        const boundaryEnd = new Date(expiredHourEnd.getTime() - window.days * 86_400_000)
-        const boundaryStart = new Date(expiredHourStart.getTime() - window.days * 86_400_000)
-        await this.env.SWEEP_SEGMENT?.({
-          segmentId: registration.segmentId,
-          workspaceId: registration.workspaceId,
-          field: window.field,
-          from: boundaryStart.toISOString(),
-          to: boundaryEnd.toISOString(),
-        })
+      if (registration.timeWindows.length === 0) continue
+      try {
+        await this.sweep(registration, expiredHourStart, expiredHourEnd)
+      } catch (err) {
+        // One broken segment must not stop the others, or the re-arm below.
+        console.error(`[segment] sweep failed for ${registration.segmentId}`, err)
       }
     }
 
     await this.storage.setAlarm(nextHourBoundary())
+  }
+
+  /**
+   * Re-checks one segment against the hour that just ended, through `DB` (a
+   * real binding on both runtimes). `boundarySweep` inverts each window into an
+   * indexed timestamp range, so only contacts whose membership can have flipped
+   * are re-evaluated, and removes the ones that no longer match.
+   */
+  private async sweep(
+    registration: SegmentRegistration,
+    hourStart: Date,
+    hourEnd: Date,
+  ): Promise<void> {
+    const db = this.env.DB
+    // The registration does not carry the expression; the row is the source of
+    // truth, so an edit is picked up without re-registering.
+    const row = (await db
+      .prepare('SELECT expression FROM segments WHERE id = ? AND workspace_id = ?')
+      .bind(registration.segmentId, registration.workspaceId)
+      .first()) as { expression: string } | null
+    if (!row) {
+      // Deleted out from under us; stop sweeping it.
+      await this.unregister(registration.segmentId)
+      return
+    }
+
+    const result = await boundarySweep(
+      db,
+      registration.workspaceId,
+      {
+        id: registration.segmentId,
+        audienceId: registration.audienceId,
+        expression: row.expression,
+      },
+      hourStart,
+      hourEnd,
+    )
+    if (result.added + result.removed === 0) return
+
+    await db
+      .prepare(
+        `UPDATE segments
+            SET member_count = (SELECT COUNT(*) FROM segment_members WHERE workspace_id = ?1 AND segment_id = ?2)
+          WHERE id = ?2 AND workspace_id = ?1`,
+      )
+      .bind(registration.workspaceId, registration.segmentId)
+      .run()
   }
 }
 
