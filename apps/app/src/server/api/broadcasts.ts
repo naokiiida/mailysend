@@ -5,7 +5,7 @@ import {
   SendBroadcastRequest,
 } from '@mailysend/contracts'
 import { doName, KV_TTL, kvKey, newId, parseScheduledAt, r2Key, stableHash } from '@mailysend/core'
-import { COUNTER_SHARDS, RANGE_COUNT } from '@mailysend/durable'
+import { RANGE_COUNT } from '@mailysend/durable'
 import { z } from 'zod'
 import { requireRole, requireScope } from '../auth.ts'
 import { resolveRecipients, startBroadcast } from '../broadcast-start.ts'
@@ -627,20 +627,51 @@ const METRICS = [
   'unsubscribed',
 ] as const
 
+/**
+ * The stats, counted from the broadcast's messages: one per recipient message.
+ *
+ * These used to come from the BroadcastCounter shards, but only the dispatch
+ * consumer ever wrote to them, and only `sent`: no delivery notification, open,
+ * click, bounce, complaint or unsubscribe reached a counter, so every number
+ * past `sent` read zero, and so did every per-variant number. The message rows
+ * already hold each outcome (the status ladder, delivered_at, the human
+ * open/click counts), so counting them is exact, idempotent under redelivered
+ * events, and unique per recipient, which is what a broadcast's open rate means.
+ *
+ * - sent: handed to the provider (rank >= sent), and not failed or canceled.
+ * - delivered: a delivery was recorded, or a later outcome proves one; the
+ *   ladder drops a `delivered` that lands after `opened`, leaving delivered_at
+ *   null on a message that was plainly delivered.
+ * - unsubscribed: an `unsubscribed` event row for the message.
+ */
 async function readCounters(ctx: Ctx, broadcastId: string): Promise<Record<string, number>> {
-  const shards = await Promise.all(
-    Array.from({ length: COUNTER_SHARDS }, (_, shard) =>
-      ctx.env.BROADCAST_COUNTER.get(
-        doName('BroadcastCounter', ctx.workspace.id, broadcastId, shard),
-      )
-        .read_()
-        .catch(() => ({}) as Record<string, number>),
-    ),
-  )
+  const { results } = await ctx.sql
+    .prepare(
+      `SELECT s.variant AS variant,
+              SUM(CASE WHEN m.state_rank >= 30 AND m.status NOT IN ('failed', 'canceled') THEN 1 ELSE 0 END) AS sent,
+              SUM(CASE WHEN m.delivered_at IS NOT NULL OR m.status IN ('opened', 'clicked', 'complained') THEN 1 ELSE 0 END) AS delivered,
+              SUM(CASE WHEN m.open_count > 0 THEN 1 ELSE 0 END) AS opened,
+              SUM(CASE WHEN m.click_count > 0 THEN 1 ELSE 0 END) AS clicked,
+              SUM(CASE WHEN m.status = 'bounced' THEN 1 ELSE 0 END) AS bounced,
+              SUM(CASE WHEN m.status = 'complained' THEN 1 ELSE 0 END) AS complained,
+              SUM(CASE WHEN EXISTS (SELECT 1 FROM message_events e
+                                     WHERE e.workspace_id = m.workspace_id AND e.message_id = m.id
+                                       AND e.type = 'unsubscribed') THEN 1 ELSE 0 END) AS unsubscribed
+         FROM messages m
+         LEFT JOIN broadcast_sends s
+           ON s.workspace_id = m.workspace_id AND s.broadcast_id = m.broadcast_id AND s.message_id = m.id
+        WHERE m.workspace_id = ? AND m.broadcast_id = ?
+        GROUP BY s.variant`,
+    )
+    .bind(ctx.workspace.id, broadcastId)
+    .all<Record<(typeof METRICS)[number], number | null> & { variant: string | null }>()
+
   const totals: Record<string, number> = {}
-  for (const shard of shards) {
-    for (const [key, value] of Object.entries(shard as Record<string, number>)) {
-      totals[key] = (totals[key] ?? 0) + Number(value)
+  for (const row of results) {
+    for (const metric of METRICS) {
+      const value = Number(row[metric] ?? 0)
+      totals[metric] = (totals[metric] ?? 0) + value
+      if (row.variant) totals[counterKey(row.variant, metric)] = value
     }
   }
   return totals

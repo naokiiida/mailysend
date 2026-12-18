@@ -167,6 +167,18 @@ async function unsubscribe(env: Env, workspaceId: string, emailId: string): Prom
     )
   }
 
+  // The message's own record of it: broadcast stats count unsubscribes from
+  // these rows, and the email's timeline shows it. One row per message, so a
+  // second click (or a client that both POSTs and opens the link) counts once.
+  const recipient = (JSON.parse(message.to_addresses) as string[])[0] ?? ''
+  await sql
+    .prepare(
+      `INSERT OR IGNORE INTO message_events (event_id, workspace_id, message_id, type, recipient, occurred_at, created_at)
+       VALUES (?, ?, ?, 'unsubscribed', ?, ?, ?)`,
+    )
+    .bind(`unsubscribed:${emailId}`, workspaceId, emailId, recipient, now, now)
+    .run()
+
   if (message.contact_id) {
     await sql
       .prepare(

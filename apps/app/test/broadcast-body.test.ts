@@ -13,10 +13,6 @@ let audienceId: string
 
 beforeEach(async () => {
   h = await harness()
-  // The harness registers no counter actor; GET reads stats from it.
-  ;(h.env as unknown as Record<string, unknown>).BROADCAST_COUNTER = {
-    get: () => ({ read_: async () => ({}) }),
-  }
   await verifiedDomain(h, 'acme.dev')
   cookie = await sessionFor(h, await claimFor(h))
   const created = await h.fetch('/v1/audiences', {
