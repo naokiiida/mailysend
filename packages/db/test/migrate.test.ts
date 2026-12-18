@@ -107,6 +107,30 @@ describe('migrate', () => {
     expect(results).toHaveLength(1)
   })
 
+  it('leaves the Node runtime tables alone when it clears a half-applied schema', async () => {
+    const sql = new D1LikeSql(':memory:')
+    // On the Node target these exist before migrate() runs.
+    await sql.prepare('CREATE TABLE queue_messages (id TEXT PRIMARY KEY)').run()
+    await sql.prepare('CREATE TABLE kv_SUPPRESSIONS (k TEXT PRIMARY KEY)').run()
+    await sql
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)',
+      )
+      .run()
+    for (const statement of splitStatements(MIGRATIONS[0]!.sql).slice(0, 19)) {
+      await sql.prepare(statement).run()
+    }
+
+    await migrate(sql)
+
+    const { results } = await sql
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('queue_messages','kv_SUPPRESSIONS')",
+      )
+      .all<{ name: string }>()
+    expect(results).toHaveLength(2)
+  })
+
   it('refuses to clear a database that holds a workspace, and says why', async () => {
     const sql = new D1LikeSql(':memory:')
     await migrate(sql)
