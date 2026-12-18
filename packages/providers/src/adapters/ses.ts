@@ -93,7 +93,11 @@ export class SesProvider implements Provider {
       ...(this.#config.configurationSetName
         ? { ConfigurationSetName: this.#config.configurationSetName }
         : {}),
-      ...(message.returnPath ? { FeedbackForwardingEmailAddress: message.returnPath } : {}),
+      // No FeedbackForwardingEmailAddress. `returnPath` is a domain
+      // (`cf-bounce.example.com`), and SES rejects a bare domain there with
+      // "Missing final '@domain'", failing every send. Bounces and complaints
+      // come back through the configuration set's SNS destination, and the
+      // MAIL FROM domain is set on the identity, not per message.
       EmailTags: [{ Name: 'mailysend_id', Value: message.emailId }],
     })
 
