@@ -65,7 +65,12 @@ export class SesProvider implements Provider {
   }
 
   async send(message: OutboundMessage): Promise<SendResult> {
-    const raw = await buildSignedMime(message)
+    // Not signed here. SES replaces Message-ID and Date on the way out, which
+    // invalidates any signature taken over them first: Gmail reported
+    // `dkim=fail header.s=ms1` on a real send. SES signs the message itself
+    // with the identity's DKIM key (the BYODKIM key MailySend registers, or
+    // Easy DKIM), after those headers are final.
+    const raw = await buildSignedMime({ ...message, dkim: undefined })
     const size = mimeSize(raw)
     if (size > this.limits.maxMessageBytes) {
       throw new SendError(
