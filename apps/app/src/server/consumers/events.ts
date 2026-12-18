@@ -94,6 +94,8 @@ export async function consumeEventQueue(
     await consumeEvents(events, {
       sql,
       kv: env.CACHE,
+      // Suppressions are read by the send path from this namespace, not CACHE.
+      suppressionKv: env.SUPPRESSIONS,
       blob: env.BUCKET,
       ...(env.EMAIL_EVENTS ? { analytics: env.EMAIL_EVENTS } : {}),
       eventDetail: env.EVENT_DETAIL !== 'off',
@@ -154,10 +156,13 @@ async function normalize(
     }
     case 'ses': {
       const notification = job.payload as SesNotification
-      return normalizeSesNotification(notification, {
-        workspaceId: job.workspace_id,
-        emailId: extractSesEmailId(notification),
-      })
+      // Our id rides in a message tag and a header, but SES does not always echo
+      // either back (headers only appear when the notification is configured to
+      // include them), so fall back to the id SES gave the message on send.
+      const emailId =
+        extractSesEmailId(notification) ??
+        (await emailIdForProviderMessage(env, job.workspace_id, notification.mail.messageId, 'ses'))
+      return normalizeSesNotification(notification, { workspaceId: job.workspace_id, emailId })
     }
     case 'resend': {
       const event = job.payload as ResendWebhookEvent
@@ -216,15 +221,16 @@ async function emailIdForProviderMessage(
   env: Env,
   workspaceId: string,
   providerMessageId: string,
+  provider: 'cloudflare' | 'ses' = 'cloudflare',
 ): Promise<string | null> {
   const row = await tenancyFor(env)
     .db(workspaceId)
     .prepare(
       `SELECT id FROM messages
-        WHERE workspace_id = ? AND provider = 'cloudflare' AND provider_message_id = ?
+        WHERE workspace_id = ? AND provider = ? AND provider_message_id = ?
         ORDER BY created_at DESC LIMIT 1`,
     )
-    .bind(workspaceId, providerMessageId)
+    .bind(workspaceId, provider, providerMessageId)
     .first<{ id: string }>()
   return row?.id ?? null
 }
