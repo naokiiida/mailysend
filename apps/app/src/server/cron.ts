@@ -1,4 +1,5 @@
 import { DEFAULT_WORKSPACE, monthKey, r2Key } from '@mailysend/core'
+import { startBroadcast } from './broadcast-start.ts'
 import { tenancyFor } from './context.ts'
 import type { Env } from './env.ts'
 import { reclaimStuckSends } from './send/consumer.ts'
@@ -37,7 +38,48 @@ export async function runCron(cron: string, env: Env): Promise<void> {
   if (cron === '0 * * * *') return
 
   await sweepExpired(env)
+  await startDueBroadcasts(env)
   if (await claimDailyRun(env)) await dailyMaintenance(env)
+}
+
+/**
+ * Starts every scheduled broadcast whose time has come.
+ *
+ * `POST /send` with `scheduled_at` only records the intention; this is the half
+ * that acts on it. Each broadcast is claimed by `startBroadcast`, whose
+ * conditional UPDATE lets exactly one caller through, so a tick that overlaps
+ * the next one — or a second instance of the deployment — skips what is
+ * already taken. One broadcast failing does not hold up the rest, and a failed
+ * start is put back to `scheduled` so the next minute retries it.
+ */
+export async function startDueBroadcasts(env: Env): Promise<void> {
+  const sql = tenancyFor(env).db(DEFAULT_WORKSPACE)
+  const due = await sql
+    .prepare(
+      `SELECT id, status, audience_id, segment_id, throttle_per_minute FROM broadcasts
+        WHERE workspace_id = ? AND status = 'scheduled' AND scheduled_at <= ?
+        ORDER BY scheduled_at LIMIT 50`,
+    )
+    .bind(DEFAULT_WORKSPACE, new Date().toISOString())
+    .all<{
+      id: string
+      status: string
+      audience_id: string | null
+      segment_id: string | null
+      throttle_per_minute: number | null
+    }>()
+
+  for (const row of due.results ?? []) {
+    try {
+      const scope = { env, sql, cache: env.CACHE, workspaceId: DEFAULT_WORKSPACE }
+      const result = await startBroadcast(scope, row, ['scheduled'])
+      if (result === 'empty') {
+        console.warn(`[cron] scheduled broadcast ${row.id} has no recipients left; canceled`)
+      }
+    } catch (err) {
+      console.error(`[cron] could not start scheduled broadcast ${row.id}`, err)
+    }
+  }
 }
 
 /**

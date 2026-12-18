@@ -8,6 +8,7 @@ import { doName, KV_TTL, kvKey, newId, parseScheduledAt, r2Key, stableHash } fro
 import { COUNTER_SHARDS, RANGE_COUNT } from '@mailysend/durable'
 import { z } from 'zod'
 import { requireRole, requireScope } from '../auth.ts'
+import { resolveRecipients, startBroadcast } from '../broadcast-start.ts'
 import type { Ctx } from '../context.ts'
 import { acceptEmail } from '../send/accept.ts'
 import { type App, createRouter, json, page, parseLimit, withContext } from './base.ts'
@@ -30,8 +31,6 @@ const TestSendRequest = z.object({ to: z.array(z.string().email()).min(1).max(5)
 
 /** `resources.ts` exports the schemas but no inferred types, so this is the local name. */
 type Variant = z.infer<typeof BroadcastVariant>
-
-const DEFAULT_THROTTLE_PER_MINUTE = 1_000
 
 broadcasts.post('/', async (c) => {
   const ctx = c.get('ctx')
@@ -228,7 +227,7 @@ broadcasts.post('/:id/send', async (c) => {
   if (scheduled && scheduled.at.getTime() < Date.now())
     throw apiError('scheduling_in_past', { param: 'scheduled_at' })
 
-  const range = await resolveRecipients(ctx, row)
+  const range = await resolveRecipients(startScope(ctx), row)
   if (range.total === 0) {
     throw apiError('validation_error', {
       message: 'That audience or segment currently has no subscribed contacts.',
@@ -247,23 +246,10 @@ broadcasts.post('/:id/send', async (c) => {
     return json(toBroadcast(await loadBroadcast(ctx, row.id)))
   }
 
-  await ctx.sql
-    .prepare(
-      `UPDATE broadcasts SET status = 'sending', started_at = ?, total_recipients = ?, updated_at = ?
-         WHERE id = ? AND workspace_id = ?`,
-    )
-    .bind(now, range.total, now, row.id, ctx.workspace.id)
-    .run()
-
-  await actorFor(ctx, row.id).prepare({
-    broadcastId: row.id,
-    workspaceId: ctx.workspace.id,
-    throttlePerMinute: row.throttle_per_minute ?? DEFAULT_THROTTLE_PER_MINUTE,
-    totalRecipients: range.total,
-    minId: range.minId,
-    maxId: range.maxId,
-  })
-  await ctx.cache.delete(kvKey.broadcastFlag(ctx.workspace.id, row.id))
+  // Claimed, not assumed: the send button and the minute tick can both be
+  // looking at the same scheduled row.
+  const started = await startBroadcast(startScope(ctx), row, ['draft', 'scheduled'], range)
+  if (started !== 'started') throw apiError('broadcast_already_sent')
 
   return json(toBroadcast(await loadBroadcast(ctx, row.id)))
 })
@@ -438,6 +424,13 @@ function decideWinner(variants: VariantStats[], metric: 'opens' | 'clicks') {
 // Plumbing
 // ---------------------------------------------------------------------------
 
+const startScope = (ctx: Ctx) => ({
+  env: ctx.env,
+  sql: ctx.sql,
+  cache: ctx.cache,
+  workspaceId: ctx.workspace.id,
+})
+
 const actorFor = (ctx: Ctx, broadcastId: string) =>
   ctx.env.BROADCAST.get(doName('Broadcast', ctx.workspace.id, broadcastId))
 
@@ -595,39 +588,6 @@ async function readBody(
     text: string | null
   }
   return { subject: parsed.subject, html: parsed.html ?? undefined, text: parsed.text ?? undefined }
-}
-
-interface RecipientRange {
-  total: number
-  minId: string
-  maxId: string
-}
-
-/**
- * One indexed query, three numbers.
- *
- * The segment case reads `segment_members` rather than re-evaluating the
- * expression: membership is maintained continuously, and re-running the
- * predicate here would make accepting a send O(audience).
- */
-async function resolveRecipients(ctx: Ctx, row: BroadcastRow): Promise<RecipientRange> {
-  const scoped = row.segment_id
-    ? `SELECT COUNT(*) AS total, MIN(c.id) AS min_id, MAX(c.id) AS max_id
-         FROM segment_members m JOIN contacts c ON c.id = m.contact_id AND c.workspace_id = m.workspace_id
-        WHERE m.workspace_id = ? AND m.segment_id = ? AND c.unsubscribed = 0`
-    : `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
-         FROM contacts WHERE workspace_id = ? AND audience_id = ? AND unsubscribed = 0`
-
-  const found = await ctx.sql
-    .prepare(scoped)
-    .bind(ctx.workspace.id, row.segment_id ?? row.audience_id)
-    .first<{ total: number; min_id: string | null; max_id: string | null }>()
-
-  return {
-    total: Number(found?.total ?? 0),
-    minId: found?.min_id ?? '',
-    maxId: found?.max_id ?? '',
-  }
 }
 
 /**
