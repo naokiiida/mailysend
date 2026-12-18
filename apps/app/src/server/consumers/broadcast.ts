@@ -106,12 +106,15 @@ async function sendPage(
   const body = await env.BUCKET.get(bodyKey)
   if (!body) throw new Error(`broadcast body ${bodyKey} is missing`)
   const rendered = (await body.json()) as {
-    from: string
-    subject: string
-    html: string
-    text: string
-    reply_to?: string[]
+    subject: string | null
+    html: string | null
+    text: string | null
   }
+  // The sender lives on the broadcast row, not in the stored body: the body is
+  // written from the content fields only, and editing `from` afterwards updates
+  // the row alone. Reading it here keeps the two from drifting apart.
+  if (!broadcast.from_address) throw new Error(`broadcast ${job.broadcastId} has no from address`)
+  const replyTo = broadcast.reply_to ? (JSON.parse(broadcast.reply_to) as string[]) : null
 
   let count = 0
   for (const contact of contacts) {
@@ -133,12 +136,12 @@ async function sendPage(
       const accepted = await acceptEmail(
         ctx,
         {
-          from: rendered.from,
+          from: broadcast.from_address,
           to: [contact.email],
-          subject: rendered.subject,
-          html: rendered.html,
-          text: rendered.text,
-          ...(rendered.reply_to ? { reply_to: rendered.reply_to } : {}),
+          subject: rendered.subject ?? broadcast.subject ?? '',
+          ...(rendered.html ? { html: rendered.html } : {}),
+          ...(rendered.text ? { text: rendered.text } : {}),
+          ...(replyTo?.length ? { reply_to: replyTo } : {}),
         } as never,
         { broadcastId: job.broadcastId, contactId: contact.id },
       )
