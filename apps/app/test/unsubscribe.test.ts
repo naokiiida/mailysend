@@ -163,3 +163,81 @@ describe('a broadcast is bulk mail whether or not the domain opted in', () => {
     expect(sent[0]?.headers?.['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click')
   })
 })
+
+/**
+ * The text part is what plain-text clients and some spam filters read. A
+ * `{{unsubscribe_url}}` left in it would reach the recipient as literal text,
+ * and a broadcast without any link there has no way out for them.
+ */
+describe('the text part of a broadcast carries the unsubscribe link', () => {
+  async function sendBroadcast(text: string) {
+    const h = await harness()
+    const domainId = await verifiedDomain(h, 'acme.dev')
+    const sent: { text?: string; html?: string }[] = []
+    h.env.SEND_EMAIL = {
+      send: async (message: unknown) => {
+        sent.push(message as { text?: string; html?: string })
+        return { messageId: 'cf_test' }
+      },
+    } as never
+    const emailId = 'em_BROADCAST_TEXT'
+    await h.sql
+      .prepare(
+        `INSERT INTO messages
+           (id, workspace_id, domain_id, from_address, to_addresses, subject, status, state_rank,
+            environment, broadcast_id, created_at)
+         VALUES (?, 'ws_default', ?, 'team@acme.dev', '["reader@example.com"]', 'Issue 4',
+                 'queued', 10, 'live', 'bcs_1', '2026-11-04T09:00:00.000Z')`,
+      )
+      .bind(emailId, domainId)
+      .run()
+    const { deliverNow } = await import('../src/server/send/consumer.ts')
+    const { runWithEnv } = await import('../src/server/env.ts')
+    await runWithEnv(h.env, { waitUntil: () => {} }, () =>
+      deliverNow(
+        {
+          kind: 'inline',
+          email_id: emailId,
+          workspace_id: 'ws_default',
+          envelope: {
+            email_id: emailId,
+            workspace_id: 'ws_default',
+            environment: 'live',
+            request: {
+              from: 'team@acme.dev',
+              to: ['reader@example.com'],
+              subject: 'Issue 4',
+              html: '<p>こんにちは</p>',
+              text,
+            },
+            domain: {
+              id: domainId,
+              name: 'acme.dev',
+              dkim_selector: 'ms1',
+              dkim_private_key: null,
+              return_path: 'cf-bounce.acme.dev',
+              open_tracking: false,
+              click_tracking: false,
+              unsubscribe_headers: false,
+            },
+            broadcast_id: 'bcs_1',
+            created_at: '2026-11-04T09:00:00.000Z',
+          },
+        },
+        h.env,
+      ),
+    )
+    expect(sent).toHaveLength(1)
+    return sent[0] as { text?: string; html?: string }
+  }
+
+  it('resolves {{unsubscribe_url}} in the text part', async () => {
+    const m = await sendBroadcast('配信停止: {{unsubscribe_url}}')
+    expect(m.text).toMatch(/^配信停止: https:\/\/mail\.acme\.dev\/u\/\S+$/)
+  })
+
+  it('appends a link when the text part has none', async () => {
+    const m = await sendBroadcast('こんにちは')
+    expect(m.text).toMatch(/^こんにちは\n\S*\n?[^\n]*https:\/\/mail\.acme\.dev\/u\/\S+/)
+  })
+})

@@ -387,6 +387,15 @@ async function buildOutbound(
   })}`
   if (html)
     html = injectUnsubscribe(html, { url: unsubUrl, appendFooter: Boolean(envelope.broadcast_id) })
+  // The text part is read by plain-text clients and filters, so it needs the
+  // same placeholder resolution; a broadcast without a link gets one appended.
+  if (text) {
+    const resolved = injectUnsubscribe(text, { url: unsubUrl, appendFooter: false })
+    text =
+      resolved === text && envelope.broadcast_id && !text.includes(unsubUrl)
+        ? `${text}\n\n配信停止 / Unsubscribe: ${unsubUrl}`
+        : resolved
+  }
 
   // --- tracking ------------------------------------------------------------
   const links: { id: string; url: string }[] = []
