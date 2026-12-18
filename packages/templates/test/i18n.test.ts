@@ -3,10 +3,10 @@ import {
   DEFAULT_LOCALE,
   injectUnsubscribe,
   LOCALES,
+  type MessageKey,
   parseAcceptLanguage,
   resolveLocale,
   t,
-  type MessageKey,
 } from '../src/index.ts'
 
 // Every key, derived from the English catalog by asking `t` for the keys the

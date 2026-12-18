@@ -12,9 +12,15 @@ import {
 import { eventId } from '@mailysend/events'
 import type { QueueBatch, Sql } from '@mailysend/platform'
 import { buildMime, type OutboundMessage, type ProviderName, SendError } from '@mailysend/providers'
-import { injectTracking, injectUnsubscribe, renderTemplate } from '@mailysend/templates'
+import {
+  injectTracking,
+  injectUnsubscribe,
+  renderTemplate,
+  resolveLocale,
+} from '@mailysend/templates'
 import { tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
+import { readRecipientSettings } from '../recipient-settings.ts'
 import {
   normalizeSubject,
   resolveThreadBySql,
@@ -385,8 +391,26 @@ async function buildOutbound(
     emailId: envelope.email_id,
     workspaceId: envelope.workspace_id,
   })}`
-  if (html)
-    html = injectUnsubscribe(html, { url: unsubUrl, appendFooter: Boolean(envelope.broadcast_id) })
+  if (html) {
+    // The workspace's locale and sender line only shape the footer we append,
+    // and we append one only to broadcasts — so only broadcasts pay for the
+    // settings read. Individual mail is byte-for-byte what it always was.
+    const recipient = envelope.broadcast_id
+      ? await readRecipientSettings(sql, envelope.workspace_id)
+      : null
+    html = injectUnsubscribe(html, {
+      url: unsubUrl,
+      appendFooter: Boolean(envelope.broadcast_id),
+      ...(recipient
+        ? {
+            // A message has no reader yet, so `auto` has nothing to follow
+            // and resolves to the default.
+            locale: resolveLocale(recipient.localeSetting),
+            senderIdentification: recipient.senderIdentification,
+          }
+        : {}),
+    })
+  }
 
   // --- tracking ------------------------------------------------------------
   const links: { id: string; url: string }[] = []

@@ -156,6 +156,38 @@ When a workspace has configured nothing, `GET /v1/providers` says so explicitly
 in `environment_fallback` rather than returning an empty list — an empty list
 read as "sending is not set up" when in fact it was, from the variables above.
 
+## What recipients see
+
+Two workspace settings shape the pages and footers a *recipient* reads. They
+live in the workspace settings (`PATCH /v1/workspace/settings`, developer role),
+not in the environment, because they belong to the sender and not to the
+deployment.
+
+| Setting | Values | Default | Effect |
+|---|---|---|---|
+| `recipient_locale` | `en`, `ja`, `auto` | `en` | Language of the unsubscribe page, its error message, the one-click response, the footer link that broadcasts append, and the preference-centre defaults. `auto` follows the reader's `Accept-Language` on a *page*; a message has no reader yet, so mail falls back to English |
+| `sender_identification` | text, up to 1,000 characters, or `null` | `null` | Sender name and postal address, shown under the unsubscribe link in the *default* footer of a broadcast. Several jurisdictions expect it on marketing mail (Japan's 特定電子メール法 among them) — MailySend does not know which wording yours requires, so it prints exactly what you write |
+
+Both are cosmetic for existing deployments: unset means English and no sender
+line, which is what every earlier version rendered.
+
+A footer you write yourself (put `{{unsubscribe_url}}` anywhere in your HTML)
+is never touched: the locale and the sender line only apply to the footer
+MailySend appends when your HTML has no unsubscribe link.
+
+**The unsubscribe link is a two-step page.** Opening it (a `GET`) shows a button
+and changes nothing, so a security gateway that prefetches every link in a
+message cannot unsubscribe the person it is protecting. The button posts back
+to the same URL and does the unsubscribe. The `List-Unsubscribe` one-click
+`POST` that Gmail and Yahoo send is unchanged: it unsubscribes immediately and
+answers `200` with no interaction.
+
+Adding another language: add it to `LOCALES` and a catalog next to `ja` in
+`packages/templates/src/i18n.ts`. A missing key is a type error, and the
+catalog test fails on an empty or untranslated string. The strings live in one
+file on purpose — it is the whole of what a recipient can read that you did not
+write yourself.
+
 ## Inbox placement testing
 
 `GET /v1/analytics/placement` reports `seed_testing_available: false` on a

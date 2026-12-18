@@ -1,5 +1,7 @@
+import { type Locale, resolveLocale, t } from '@mailysend/templates'
 import { z } from 'zod'
 import { requireRole } from '../auth.ts'
+import { readRecipientSettings } from '../recipient-settings.ts'
 import { type App, createRouter, json, withContext } from './base.ts'
 
 /**
@@ -33,29 +35,40 @@ const Centre = z.object({
   topics: z.array(Topic).max(50),
 })
 
-const DEFAULTS: z.infer<typeof Centre> = {
-  headline: 'Choose what you hear about',
-  body: 'Pick the emails you want. You can change this at any time, and unsubscribing from everything is always one click away.',
+/**
+ * What a workspace that never edited its preference centre shows. Written in
+ * the workspace's `recipient_locale` (English unless it says otherwise); once
+ * an operator saves their own wording, that wording is what recipients see in
+ * whatever language they wrote it.
+ */
+const defaultsFor = (locale: Locale): z.infer<typeof Centre> => ({
+  headline: t(locale, 'preferences.headline'),
+  body: t(locale, 'preferences.body'),
   show_unsubscribe_all: true,
   topics: [
     {
       id: 'product',
-      name: 'Product updates',
-      description: 'New features and changes that affect how you use the product.',
+      name: t(locale, 'preferences.topic.product.name'),
+      description: t(locale, 'preferences.topic.product.description'),
       default_opted_in: true,
     },
     {
       id: 'news',
-      name: 'Company news',
-      description: 'Occasional announcements. Never more than once a month.',
+      name: t(locale, 'preferences.topic.news.name'),
+      description: t(locale, 'preferences.topic.news.description'),
       default_opted_in: false,
     },
   ],
-}
+})
 
 async function read(ctx: {
   sql: {
-    prepare(q: string): { bind(...a: unknown[]): { first<T>(): Promise<T | null> } }
+    prepare(q: string): {
+      bind(...a: unknown[]): {
+        first<T>(): Promise<T | null>
+        all<T>(): Promise<{ results: T[] }>
+      }
+    }
   }
   workspace: { id: string }
 }): Promise<z.infer<typeof Centre>> {
@@ -63,12 +76,19 @@ async function read(ctx: {
     .prepare('SELECT value FROM settings WHERE workspace_id = ? AND key = ?')
     .bind(ctx.workspace.id, SETTING_KEY)
     .first<{ value: string | null }>()
-  if (!row?.value) return DEFAULTS
+  // Read lazily: only the unconfigured path needs the workspace's locale.
+  const defaults = async () =>
+    defaultsFor(
+      resolveLocale(
+        (await readRecipientSettings(ctx.sql as never, ctx.workspace.id)).localeSetting,
+      ),
+    )
+  if (!row?.value) return defaults()
   const parsed = Centre.safeParse(JSON.parse(row.value))
   // A stored blob that no longer matches the schema (an older version, a hand
   // edit) falls back rather than 500s: this endpoint is on the path of every
   // recipient clicking "manage preferences".
-  return parsed.success ? parsed.data : DEFAULTS
+  return parsed.success ? parsed.data : defaults()
 }
 
 preferences.get('/', async (c) => json(await read(c.get('ctx') as never)))

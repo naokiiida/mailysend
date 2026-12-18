@@ -69,7 +69,8 @@ const ja: Catalog = {
   'preferences.topic.product.name': '製品のお知らせ',
   'preferences.topic.product.description': '新機能や、ご利用方法に関わる変更をお知らせします。',
   'preferences.topic.news.name': '会社からのお知らせ',
-  'preferences.topic.news.description': 'ときどき発表をお送りします。月に1回を超えることはありません。',
+  'preferences.topic.news.description':
+    'ときどき発表をお送りします。月に1回を超えることはありません。',
 }
 
 const CATALOGS: Record<Locale, Catalog> = { en, ja }
@@ -82,11 +83,7 @@ export const isLocale = (value: unknown): value is Locale =>
  * no value is left in place rather than rendered as "undefined", so a typo in a
  * call site is visible on the page instead of silently blank.
  */
-export function t(
-  locale: Locale,
-  key: MessageKey,
-  vars?: Record<string, string | number>,
-): string {
+export function t(locale: Locale, key: MessageKey, vars?: Record<string, string | number>): string {
   const template = CATALOGS[locale]?.[key] ?? CATALOGS[DEFAULT_LOCALE][key]
   if (!vars) return template
   return template.replace(/\{(\w+)\}/g, (whole, name: string) =>
@@ -122,10 +119,7 @@ export function parseAcceptLanguage(header: string | null | undefined): Locale |
  *     a message has no reader yet, so mail falls back to the default).
  *   - unset or unrecognised — the default, English.
  */
-export function resolveLocale(
-  setting: unknown,
-  acceptLanguage?: string | null,
-): Locale {
+export function resolveLocale(setting: unknown, acceptLanguage?: string | null): Locale {
   if (isLocale(setting)) return setting
   if (setting === 'auto') return parseAcceptLanguage(acceptLanguage) ?? DEFAULT_LOCALE
   return DEFAULT_LOCALE

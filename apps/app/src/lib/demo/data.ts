@@ -1254,6 +1254,8 @@ export const settings = {
   log_retention_days: 90,
   raw_message_retention_days: 30,
   suppression_sync: true,
+  recipient_locale: 'en' as const,
+  sender_identification: null,
 }
 
 export const members = (email: string) => [

@@ -497,6 +497,10 @@ export const WorkspaceSettings = z.object({
   log_retention_days: z.number().int(),
   raw_message_retention_days: z.number().int(),
   suppression_sync: z.boolean(),
+  /** Language of the unsubscribe page and footer; `auto` follows the reader's browser. */
+  recipient_locale: z.enum(['en', 'ja', 'auto']).default('en'),
+  /** Sender name and address shown under the unsubscribe link. */
+  sender_identification: z.string().nullable().default(null),
 })
 export type WorkspaceSettingsRecord = z.infer<typeof WorkspaceSettings>
 

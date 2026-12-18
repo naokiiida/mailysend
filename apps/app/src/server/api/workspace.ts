@@ -38,6 +38,10 @@ const SETTING_DEFAULTS = {
   log_retention_days: 30,
   raw_message_retention_days: 7,
   suppression_sync: true,
+  // What recipients see (unsubscribe page, footer). English until an operator
+  // says otherwise, so upgrading never changes a deployment's wording.
+  recipient_locale: 'en' as 'en' | 'ja' | 'auto',
+  sender_identification: null as string | null,
 }
 
 const Provider = z.enum(['cloudflare', 'ses', 'resend', 'smtp'])
@@ -54,6 +58,8 @@ const UpdateSettings = z.object({
   log_retention_days: z.number().int().min(1).max(2555).optional(),
   raw_message_retention_days: z.number().int().min(0).max(2555).optional(),
   suppression_sync: z.boolean().optional(),
+  recipient_locale: z.enum(['en', 'ja', 'auto']).optional(),
+  sender_identification: z.string().max(1000).nullable().optional(),
 })
 
 async function readSettings(ctx: {
@@ -94,6 +100,8 @@ async function readSettings(ctx: {
     log_retention_days: read('log_retention_days'),
     raw_message_retention_days: read('raw_message_retention_days'),
     suppression_sync: read('suppression_sync'),
+    recipient_locale: read('recipient_locale'),
+    sender_identification: read('sender_identification'),
   }
 }
 
