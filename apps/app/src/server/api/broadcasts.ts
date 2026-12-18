@@ -111,6 +111,7 @@ broadcasts.get('/:id', async (c) => {
   const row = await loadBroadcast(ctx, c.req.param('id'))
   const counts = await readCounters(ctx, row.id)
   const variants = await loadVariants(ctx, row.id)
+  const stored = await storedBody(ctx, row.id)
 
   const perVariant = variants.map((variant) => ({
     key: variant.key,
@@ -121,6 +122,8 @@ broadcasts.get('/:id', async (c) => {
 
   return json({
     ...toBroadcast(row),
+    html: stored.html,
+    text: stored.text,
     stats: statsFor(counts, null, row.total_recipients ?? 0),
     ...(perVariant.length > 0
       ? { variants: perVariant, ab: decideWinner(perVariant, row.winner_metric ?? 'opens') }
@@ -571,6 +574,20 @@ async function storeBodies(
       ),
     ),
   )
+}
+
+/**
+ * The default body as the composer saved it, for `GET /:id`. Unlike `readBody`
+ * a draft with nothing stored yet is not an error here: both parts are null.
+ */
+async function storedBody(
+  ctx: Ctx,
+  broadcastId: string,
+): Promise<{ html: string | null; text: string | null }> {
+  const object = await ctx.blob.get(r2Key.broadcastBody(ctx.workspace.id, broadcastId, 'default'))
+  if (!object) return { html: null, text: null }
+  const parsed = (await object.json()) as { html?: string | null; text?: string | null }
+  return { html: parsed.html ?? null, text: parsed.text ?? null }
 }
 
 async function readBody(
