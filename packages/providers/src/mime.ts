@@ -1,4 +1,4 @@
-import { formatAddress, signMessage } from '@mailysend/core'
+import { encodeWords, formatAddress, signMessage } from '@mailysend/core'
 import type { OutboundMessage } from './types.ts'
 
 /**
@@ -14,17 +14,15 @@ import type { OutboundMessage } from './types.ts'
 
 const CRLF = '\r\n'
 
-/** RFC 2047 encoded-word. Required for any header value outside printable ASCII. */
-const encodeHeaderValue = (value: string): string => {
-  if (!/[^\x20-\x7E]/.test(value)) return value
-  const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(value)))
-  return `=?UTF-8?B?${b64}?=`
-}
-
 /**
  * Folds a long header at 76 characters. Some MTAs reject or truncate headers
  * over 998 octets outright, and a truncated DKIM-relevant header breaks the
  * signature rather than merely looking untidy.
+ *
+ * This is also what folds RFC 2047 output: `encodeWords` separates its words
+ * with a plain space and an encoded-word is at most 75 characters, so a word
+ * always fits on a continuation line (` ` + 75 = 76). Folding happens here
+ * once, on the final text, so the bytes DKIM signs are the bytes that are sent.
  */
 const foldHeader = (name: string, value: string): string => {
   const line = `${name}: ${value}`
@@ -145,7 +143,7 @@ export function buildMime(message: OutboundMessage, options: BuildOptions = {}):
   header('To', to.map(formatAddress).join(', '))
   if (cc?.length) header('Cc', cc.map(formatAddress).join(', '))
   if (replyTo?.length) header('Reply-To', replyTo.map(formatAddress).join(', '))
-  header('Subject', encodeHeaderValue(subject))
+  header('Subject', encodeWords(subject))
   header('Date', date.toUTCString().replace('GMT', '+0000'))
 
   // The id we minted, stamped into the message itself. This is what lets a DSN
@@ -174,7 +172,7 @@ export function buildMime(message: OutboundMessage, options: BuildOptions = {}):
     ) {
       continue
     }
-    header(k, encodeHeaderValue(v))
+    header(k, encodeWords(v))
   }
 
   const hasAttachments = attachments.length > 0

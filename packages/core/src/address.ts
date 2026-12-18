@@ -28,6 +28,51 @@ export const parseAddresses = (input: string[] | string): ParsedAddress[] =>
     .map(parseAddress)
     .filter((a): a is ParsedAddress => a !== null)
 
+const encoder = new TextEncoder()
+
+/** Base64 without spreading the byte array into call arguments, which overflows the stack on large input. */
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i] as number)
+  return btoa(bin)
+}
+
+/**
+ * Most UTF-8 bytes one encoded-word may carry. RFC 2047 caps a word at 75
+ * characters; `=?UTF-8?B?` and `?=` take 12, leaving 63 base64 characters, and
+ * base64 comes in groups of four, so 60 characters, which is 45 bytes.
+ */
+const MAX_WORD_BYTES = 45
+
+/**
+ * RFC 2047 encoding of a header value or display name.
+ *
+ * Printable ASCII is returned untouched. Anything else becomes one or more
+ * `=?UTF-8?B?...?=` words of at most 75 characters, separated by a single
+ * space, which is what the caller's header folding turns into CRLF + space
+ * where the line would otherwise run long. Words are only ever cut between
+ * code points, so a multi-byte character or a surrogate pair is never split
+ * across two of them, which a receiver would decode as mojibake.
+ */
+export const encodeWords = (value: string): string => {
+  // eslint-disable-next-line no-control-regex
+  if (!/[^\x20-\x7E]/.test(value)) return value
+  const words: string[] = []
+  let chunk: number[] = []
+  const flush = () => {
+    if (chunk.length === 0) return
+    words.push(`=?UTF-8?B?${bytesToBase64(Uint8Array.from(chunk))}?=`)
+    chunk = []
+  }
+  for (const char of value) {
+    const bytes = encoder.encode(char)
+    if (chunk.length + bytes.length > MAX_WORD_BYTES) flush()
+    for (const b of bytes) chunk.push(b)
+  }
+  flush()
+  return words.join(' ')
+}
+
 /**
  * RFC 5322 display names need quoting when they contain specials, and encoding
  * when they are not ASCII. Getting this wrong is how "José" becomes a broken
@@ -37,8 +82,7 @@ export const formatAddress = (a: ParsedAddress): string => {
   if (!a.name) return a.address
   // eslint-disable-next-line no-control-regex
   if (/[^\x20-\x7E]/.test(a.name)) {
-    const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(a.name)))
-    return `=?UTF-8?B?${b64}?= <${a.address}>`
+    return `${encodeWords(a.name)} <${a.address}>`
   }
   return /[",;:<>@[\]\\]/.test(a.name)
     ? `"${a.name.replace(/(["\\])/g, '\\$1')}" <${a.address}>`
