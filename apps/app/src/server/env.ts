@@ -123,6 +123,8 @@ export interface Env {
   SES_SECRET_ACCESS_KEY?: string
   SES_REGION?: string
   SES_CONFIGURATION_SET?: string
+  /** SNS topic ARN(s), comma-separated, whose messages `/v1/ingest/ses` accepts for the default workspace. */
+  SES_SNS_TOPIC_ARN?: string
   RESEND_API_KEY?: string
   SMTP_HOST?: string
   SMTP_PORT?: string
