@@ -54,18 +54,81 @@ export class ScheduleShardActor extends Actor {
       limit: 500,
     })
 
-    if (due.size > 0) {
-      await this.env.RELEASE_SCHEDULED?.([...due.values()])
-      await this.storage.delete([...due.keys()])
+    // Entries are deleted one at a time, after that message has been released,
+    // so a failure leaves the rest (and the failed one) for the next alarm.
+    let failed = false
+    for (const [key, item] of due) {
+      try {
+        await this.release(item, now)
+        await this.storage.delete(key)
+      } catch (err) {
+        failed = true
+        console.warn(`[schedule] could not release ${item.emailId}, will retry`, err)
+      }
     }
 
     // Re-arm on the next item rather than on a fixed interval: an empty shard
     // should cost nothing at all.
     const next = await this.storage.list<ScheduledItem>({ prefix: 'due:', limit: 1 })
     const first = [...next.values()][0]
-    if (first) await this.storage.setAlarm(Math.max(first.dueAt, now + 1000))
+    if (first) await this.storage.setAlarm(Math.max(first.dueAt, now + (failed ? 5000 : 1000)))
     // 500 items is the page size, so a full page means more work is ready now.
     else if (due.size === 500) await this.storage.setAlarm(now + 1000)
+  }
+
+  /**
+   * Hand one due message to the send queue.
+   *
+   * Written against real bindings only (`DB`, `BUCKET`, `SEND_QUEUE`): a hook
+   * function cannot exist in a Durable Object's env. It throws on any failure
+   * the next alarm could fix, and returns quietly for a message that should not
+   * be sent at all, so the caller deletes the entry in both cases and only
+   * in those.
+   *
+   * Safe to run twice for one message: the row is checked first, and the send
+   * consumer takes a conditional lease, so a duplicate queue message (enqueued,
+   * then the status write failed, then retried) is acknowledged without a send.
+   */
+  private async release(item: ScheduledItem, now: number): Promise<void> {
+    const { emailId, workspaceId } = item
+    const row = (await this.env.DB.prepare(
+      `SELECT status, scheduled_at FROM messages WHERE id = ? AND workspace_id = ?`,
+    )
+      .bind(emailId, workspaceId)
+      .first()) as { status: string; scheduled_at: string | null } | null
+
+    // Canceled, already released, or gone: nothing to send. A row now scheduled
+    // for later was rescheduled, and its new entry lives under another key.
+    if (row?.status !== 'scheduled') return
+    if (row.scheduled_at && Date.parse(row.scheduled_at) > now) return
+
+    const spooled = await this.env.BUCKET.get(`sched/${workspaceId}/${emailId}.json`)
+    if (!spooled) {
+      // Nothing will ever make this appear. Say so on the row instead of
+      // leaving it "scheduled" forever.
+      await this.env.DB.prepare(
+        `UPDATE messages SET status = 'failed', state_rank = 96, error_message = ?
+           WHERE id = ? AND workspace_id = ? AND status = 'scheduled'`,
+      )
+        .bind(
+          'the scheduled message could not be found to send. Send it again.',
+          emailId,
+          workspaceId,
+        )
+        .run()
+      return
+    }
+    const job = JSON.parse(await spooled.text())
+
+    // Enqueue first, then move the row: the other order would lose the email if
+    // the enqueue failed after the row had left `scheduled`.
+    await this.env.SEND_QUEUE.send(job)
+    await this.env.DB.prepare(
+      `UPDATE messages SET status = 'queued', state_rank = 10
+         WHERE id = ? AND workspace_id = ? AND status = 'scheduled'`,
+    )
+      .bind(emailId, workspaceId)
+      .run()
   }
 
   async pending(): Promise<number> {
