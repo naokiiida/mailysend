@@ -241,3 +241,28 @@ describe('the text part of a broadcast carries the unsubscribe link', () => {
     expect(m.text).toMatch(/^こんにちは\n\S*\n?[^\n]*https:\/\/mail\.acme\.dev\/u\/\S+/)
   })
 })
+
+/**
+ * A message given only as HTML went out as a single text/html part. Filters
+ * score HTML with no text alternative as machine-made, and plain-text readers
+ * get nothing. The text part is now generated from the final HTML, so it also
+ * carries the resolved unsubscribe link.
+ */
+describe('an HTML-only message gets a generated text part', () => {
+  it('derives text from the html, with the unsubscribe link resolved', async () => {
+    const h = await harness()
+    await verifiedDomain(h, 'acme.dev')
+    const cookie = await sessionFor(h, await claimFor(h))
+
+    const message = (await sendCapturing(
+      h,
+      cookie,
+      '<p>こんにちは</p><p><a href="{{unsubscribe_url}}">配信停止</a></p>',
+    )) as { text?: string; html?: string }
+
+    expect(message.html).toContain('こんにちは')
+    expect(message.text).toContain('こんにちは')
+    expect(message.text).toMatch(/配信停止 \(https:\/\/mail\.acme\.dev\/u\/\S+\)/)
+    expect(message.text).not.toContain('<p>')
+  })
+})

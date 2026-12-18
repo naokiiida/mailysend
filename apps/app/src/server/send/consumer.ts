@@ -12,7 +12,7 @@ import {
 import { eventId } from '@mailysend/events'
 import type { QueueBatch, Sql } from '@mailysend/platform'
 import { buildMime, type OutboundMessage, type ProviderName, SendError } from '@mailysend/providers'
-import { injectTracking, injectUnsubscribe, renderTemplate } from '@mailysend/templates'
+import { htmlToText, injectTracking, injectUnsubscribe, renderTemplate } from '@mailysend/templates'
 import { tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
 import {
@@ -387,6 +387,10 @@ async function buildOutbound(
   })}`
   if (html)
     html = injectUnsubscribe(html, { url: unsubUrl, appendFooter: Boolean(envelope.broadcast_id) })
+  // HTML with no text alternative scores as machine-made, and leaves plain-text
+  // readers with nothing. Derived here, after the unsubscribe link is resolved
+  // and before tracking rewrites the links, so the text carries real URLs.
+  if (html && !text) text = htmlToText(html)
   // The text part is read by plain-text clients and filters, so it needs the
   // same placeholder resolution; a broadcast without a link gets one appended.
   if (text) {
