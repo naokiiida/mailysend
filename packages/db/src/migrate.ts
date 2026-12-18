@@ -201,9 +201,18 @@ async function applyStepwise(sql: Sql, m: Migration, statements: string[]): Prom
 
 const isPragma = (statement: string): boolean => /^\s*PRAGMA\b/i.test(statement)
 
-/** Tables D1 and SQLite own. Dropping one is not ours to do. */
+/**
+ * Tables D1 and SQLite own, and the ones the Node runtime creates in this same
+ * database before `migrate()` ever runs (queue, analytics, actor storage, one
+ * `kv_*` per namespace). Dropping one is not ours to do: on a fresh Node boot
+ * they are the only tables present, and clearing them as "half-applied schema"
+ * killed the queue poller on its first tick.
+ */
 const isInternal = (name: string): boolean =>
-  name === '_migrations' || name === 'd1_migrations' || /^(sqlite_|_cf_)/.test(name)
+  name === '_migrations' ||
+  name === 'd1_migrations' ||
+  /^(sqlite_|_cf_)/.test(name) ||
+  /^(queue_messages|analytics_events|actor_storage|actor_alarms|kv_)/.test(name)
 
 /**
  * Undoes a migration run that died part-way, and only one that cannot have
