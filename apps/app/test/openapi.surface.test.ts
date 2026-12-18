@@ -73,6 +73,10 @@ const INTERNAL = [
   // lock an operator out of their own instance.
   '/providers',
   '/workspace/',
+  // Amazon SNS delivers SES bounces and complaints here. The caller is AWS, not a
+  // customer: it authenticates by SNS signature and topic, not an API key, and the
+  // setup is documented in docs/SENDING.md rather than as a resource.
+  '/ingest/',
   // The confirmation queue the MCP server writes to and a human answers.
   '/mcp/',
   // Signed, expiring download links handed out by the endpoints that create an
