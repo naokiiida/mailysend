@@ -15,6 +15,7 @@ import { domains } from './domains.ts'
 import { emails } from './emails.ts'
 import { exports } from './exports.ts'
 import { inbound } from './inbound.ts'
+import { ingest } from './ingest.ts'
 import { instance } from './instance.ts'
 import { logs } from './logs.ts'
 import { mail } from './mail.ts'
@@ -92,6 +93,10 @@ api.route('/instance', instance)
 // credential. See the file for why that is safe.
 api.route('/demo', demo)
 api.route('/setup', setup)
+// Unauthenticated by session, and safe because every message proves itself: the
+// topic must be one a workspace configured and the signature must verify against
+// an Amazon SNS certificate. See the file for the order of checks.
+api.route('/ingest', ingest)
 
 /**
  * `GET /v1/me` — who the caller is, and what they can switch between.
