@@ -370,6 +370,9 @@ export const Broadcast = z.object({
   subject: z.string().nullable(),
   reply_to: z.array(z.string()).nullable(),
   preview_text: z.string().nullable().optional(),
+  /** The stored body. Returned by `GET /broadcasts/:id`, not by the list. */
+  html: z.string().nullable().optional(),
+  text: z.string().nullable().optional(),
   status: BroadcastStatus,
   created_at: IsoDate,
   scheduled_at: IsoDate.nullable(),

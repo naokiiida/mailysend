@@ -90,9 +90,13 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
   const [audienceId, setAudienceId] = useState(broadcast?.audience_id ?? '')
   const [segmentId, setSegmentId] = useState(broadcast?.segment_id ?? NO_SEGMENT)
 
-  const [bodyMode, setBodyMode] = useState<BodyMode>('html')
-  const [html, setHtml] = useState('')
-  const [text, setText] = useState('')
+  // A saved draft opens with its stored body. It used to open empty, which made
+  // a draft look bodiless and let the next save go out without the HTML.
+  const [html, setHtml] = useState(broadcast?.html ?? '')
+  const [text, setText] = useState(broadcast?.text ?? '')
+  const [bodyMode, setBodyMode] = useState<BodyMode>(
+    broadcast?.text && !broadcast?.html ? 'text' : 'html',
+  )
   const [templateId, setTemplateId] = useState('')
 
   const [throttle, setThrottle] = useState(String(broadcast?.throttle_per_minute ?? 5000))
@@ -197,9 +201,15 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
     if (segmentId !== NO_SEGMENT) body.segment_id = segmentId
     if (replyList.length > 0) body.reply_to = replyList
     if (previewText.trim()) body.preview_text = previewText.trim()
-    if (bodyMode === 'html' && html) body.html = html
-    if (bodyMode === 'text' && text) body.text = text
-    if (bodyMode === 'template' && templateId) body.template_id = templateId
+    // HTML and plain text are two parts of one message, not alternatives: both
+    // are sent whichever tab is open. An empty text part is generated from the
+    // HTML at send time.
+    if (bodyMode === 'template') {
+      if (templateId) body.template_id = templateId
+    } else {
+      if (html) body.html = html
+      if (text) body.text = text
+    }
     if (abEnabled) {
       body.variants = variants.map<BroadcastVariant>((variant) => ({
         key: variant.key.trim(),
@@ -430,7 +440,10 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
         </div>
       </PageSection>
 
-      <PageSection title="Body" description="One source of truth for the message content.">
+      <PageSection
+        title="Body"
+        description="HTML and plain text are sent together. Leave plain text empty to generate it from the HTML."
+      >
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="rounded-tile border border-line-soft bg-card">
             <Tabs value={bodyMode} onValueChange={(value) => setBodyMode(value as BodyMode)}>
