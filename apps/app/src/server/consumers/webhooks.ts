@@ -22,6 +22,13 @@ export interface WebhookJob {
   data: Record<string, unknown>
   /** Set when a delivery is replayed from the dashboard. */
   delivery_id?: string
+  /**
+   * Set when the actor hands a parked delivery back: which tail round this is
+   * (2 for the first return). Its presence means the queue's own retry budget
+   * is already spent, so a failure goes straight back to the actor with the
+   * count carried on, which is what ends in "abandoned" instead of a loop.
+   */
+  tail_attempt?: number
 }
 
 /**
@@ -115,7 +122,7 @@ export async function consumeWebhooks(
         .bind(failures, failures, failures, new Date().toISOString(), job.workspace_id, endpoint.id)
         .run()
 
-      if (message.attempts < QUEUE_ATTEMPTS) {
+      if (job.tail_attempt === undefined && message.attempts < QUEUE_ATTEMPTS) {
         message.retry({ delaySeconds: Math.min(10 * 2 ** message.attempts, 3600) })
         return
       }
@@ -123,7 +130,18 @@ export async function consumeWebhooks(
       const actor = env.WEBHOOK_ENDPOINT.get(
         doName('WebhookEndpoint', job.workspace_id, endpoint.id),
       )
-      await actor.enqueueTail({ ...job, delivery_id: deliveryId })
+      await actor.enqueueTail({
+        workspace_id: job.workspace_id,
+        endpoint_id: job.endpoint_id,
+        event_id: job.event_id,
+        type: job.type,
+        created_at: job.created_at,
+        data: job.data,
+        delivery_id: deliveryId,
+        // Tail rounds already used, counting this one: 1 on the first handoff
+        // from the queue, then whatever the actor sent back.
+        attempt: job.tail_attempt ?? 1,
+      })
       message.ack()
     }),
   )
@@ -188,7 +206,11 @@ async function recordAttempt(
       `INSERT INTO webhook_deliveries
          (id, workspace_id, endpoint_id, event_id, event_type, attempt, status,
           response_status, response_body, duration_ms, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT (id) DO UPDATE SET
+         attempt = excluded.attempt, status = excluded.status,
+         response_status = excluded.response_status, response_body = excluded.response_body,
+         duration_ms = excluded.duration_ms`,
     )
     .bind(
       deliveryId,
