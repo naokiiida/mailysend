@@ -1,6 +1,7 @@
 import { doName, kvKey, r2Key } from '@mailysend/core'
 import type { PageJob } from '@mailysend/durable'
 import type { QueueBatch } from '@mailysend/platform'
+import { renderHandlebars } from '@mailysend/templates'
 import { buildContext, tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
 import { acceptEmail } from '../send/accept.ts'
@@ -13,6 +14,60 @@ import { acceptEmail } from '../send/accept.ts'
  * what keeps the coordinator's write rate flat (~6/s) whether the audience is
  * a thousand contacts or half a million.
  */
+
+/**
+ * Placeholders the send consumer resolves per message (`injectUnsubscribe`).
+ * Rendering substitutes them with themselves, so Handlebars leaves them in the
+ * body, and contact data can never shadow them.
+ */
+const PASSTHROUGH = {
+  unsubscribe_url: '{{unsubscribe_url}}',
+  unsubscribe: '{{unsubscribe}}',
+} as const
+
+/**
+ * The merge-field contract for a broadcast, same as a template's: `first_name`,
+ * `last_name`, `email` and the contact's custom `data` fields at the top level,
+ * plus the same under `contact.` (the spelling the jsx-ast engine documents).
+ * A missing value is simply absent, which renders as empty.
+ */
+function mergeData(contact: {
+  email: string
+  first_name: string | null
+  last_name: string | null
+  data: string | null
+}): Record<string, unknown> {
+  let custom: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = contact.data ? JSON.parse(contact.data) : null
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+      custom = parsed as Record<string, unknown>
+  } catch {
+    // A corrupt data blob costs that contact its custom fields, not its mail.
+  }
+  const fields = {
+    ...custom,
+    email: contact.email,
+    first_name: contact.first_name ?? '',
+    last_name: contact.last_name ?? '',
+  }
+  return { ...fields, contact: fields, ...PASSTHROUGH }
+}
+
+/**
+ * Renders one part for one contact. The template engine is an interpreter over
+ * a parse cache keyed by source, so the body is parsed once per isolate, not
+ * once per contact. Never throws: a parse failure falls back to the source with
+ * mustaches stripped, per the engine's contract.
+ */
+function renderPart(
+  source: string | null | undefined,
+  data: Record<string, unknown>,
+  asHtml: boolean,
+): string | null {
+  if (!source) return source ?? null
+  return renderHandlebars(source, { data, escape: asHtml }).output
+}
 
 /** Bounded so one page fits comfortably inside a Worker invocation. */
 const PAGE_SIZE = 200
@@ -133,14 +188,17 @@ async function sendPage(
     if (claim.meta.changes === 0) continue
 
     try {
+      const data = mergeData(contact)
+      const html = renderPart(rendered.html, data, true)
+      const text = renderPart(rendered.text, data, false)
       const accepted = await acceptEmail(
         ctx,
         {
           from: broadcast.from_address,
           to: [contact.email],
-          subject: rendered.subject ?? broadcast.subject ?? '',
-          ...(rendered.html ? { html: rendered.html } : {}),
-          ...(rendered.text ? { text: rendered.text } : {}),
+          subject: renderPart(rendered.subject ?? broadcast.subject ?? '', data, false) ?? '',
+          ...(html ? { html } : {}),
+          ...(text ? { text } : {}),
           ...(replyTo?.length ? { reply_to: replyTo } : {}),
         } as never,
         { broadcastId: job.broadcastId, contactId: contact.id },
