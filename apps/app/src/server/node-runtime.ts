@@ -139,6 +139,7 @@ const env: Env = {
   ...(process.env.SES_CONFIGURATION_SET
     ? { SES_CONFIGURATION_SET: process.env.SES_CONFIGURATION_SET }
     : {}),
+  ...(process.env.SES_SNS_TOPIC_ARN ? { SES_SNS_TOPIC_ARN: process.env.SES_SNS_TOPIC_ARN } : {}),
   ...(process.env.RESEND_API_KEY ? { RESEND_API_KEY: process.env.RESEND_API_KEY } : {}),
   ...(process.env.SMTP_HOST ? { SMTP_HOST: process.env.SMTP_HOST } : {}),
   ...(process.env.SMTP_PORT ? { SMTP_PORT: process.env.SMTP_PORT } : {}),
