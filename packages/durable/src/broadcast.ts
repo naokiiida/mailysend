@@ -172,7 +172,20 @@ export class BroadcastActor extends Actor {
       state.status = 'complete'
       state.completedAt = Date.now()
       await this.storage.put('state', state)
-      await this.env.ON_BROADCAST_COMPLETE?.(state.broadcastId, state.workspaceId)
+      // The row the dashboard lists is in the database, not in this actor, so
+      // completion has to be written there. `status = 'sending'` makes it a
+      // no-op for a broadcast that was canceled in the meantime.
+      await this.env.DB?.prepare(
+        `UPDATE broadcasts SET status = 'sent', sent_at = ?, updated_at = ?
+           WHERE id = ? AND workspace_id = ? AND status = 'sending'`,
+      )
+        .bind(
+          new Date(state.completedAt).toISOString(),
+          new Date(state.completedAt).toISOString(),
+          state.broadcastId,
+          state.workspaceId,
+        )
+        .run()
       return
     }
 
@@ -200,7 +213,9 @@ export class BroadcastActor extends Actor {
         until: range.end,
         limit: perRange,
       }))
-      await this.env.DISPATCH_PAGES?.(jobs)
+      // A real queue binding rather than a hook function: bindings are the one
+      // thing a Durable Object's `env` carries on Workers and Node alike.
+      await this.env.BROADCAST_QUEUE.sendBatch(jobs.map((body) => ({ body })))
     }
 
     await this.storage.setAlarm(Date.now() + TICK_MS)
