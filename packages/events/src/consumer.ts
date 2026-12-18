@@ -36,7 +36,17 @@ import { isEngagement, rankFor, stateFor } from './ladder.ts'
 
 export interface ConsumeContext {
   sql: Sql
+  /** Event de-duplication keys. */
   kv: Kv
+  /**
+   * The namespace the send path reads suppressions from.
+   *
+   * Required rather than defaulting to `kv` on purpose: the two were once the
+   * same handle, bounce and complaint suppressions were written to the cache
+   * namespace, and the send path — which reads `SUPPRESSIONS` — never saw them.
+   * The row landed in the database and nothing stopped the next send.
+   */
+  suppressionKv: Kv
   blob?: Blob
   analytics?: Analytics
   /** Turning this off reconstructs timelines from the R2 archive on demand. */
@@ -149,6 +159,8 @@ export async function consumeEvents(
     source: string
     expiresAt: string | null
   }[] = []
+  /** Recipients who reported spam; their contact rows are flagged like an unsubscribe. */
+  const complainers = new Map<string, { workspaceId: string; email: string }>()
 
   for (const event of fresh) {
     // Keep only the highest-ranked event per message: within one batch there is
@@ -255,8 +267,18 @@ export async function consumeEvents(
         source: event.email_id ?? '',
         expiresAt: null,
       })
+      complainers.set(`${event.workspace_id}|${event.recipient.toLowerCase()}`, {
+        workspaceId: event.workspace_id,
+        email: event.recipient.toLowerCase(),
+      })
     } else if (event.type === 'bounced') {
-      const classified = classifyBounce({ smtpCode: event.smtp_code, diagnostic: event.diagnostic })
+      // A provider that already classified the bounce (SES says Permanent or
+      // Transient) is trusted: re-deriving it from the diagnostic text alone
+      // turned a Permanent bounce whose text mentioned "spam" into a three-day
+      // soft suppression.
+      const classified = event.bounce_class
+        ? { class: event.bounce_class, permanent: event.bounce_class.startsWith('hard_') }
+        : classifyBounce({ smtpCode: event.smtp_code, diagnostic: event.diagnostic })
       const softDays = softSuppressionDays(classified.class)
       if (classified.permanent) {
         suppressionRows.push({
@@ -473,6 +495,21 @@ export async function consumeEvents(
     )
   }
 
+  // A spam complaint is the strongest unsubscribe there is. The suppression row
+  // stops the next send; flagging the contact also keeps them out of audience
+  // and segment counts, the same as the one-click unsubscribe does.
+  for (const { workspaceId, email } of complainers.values()) {
+    const at = new Date().toISOString()
+    statements.push(
+      ctx.sql
+        .prepare(
+          `UPDATE contacts SET unsubscribed = 1, unsubscribed_at = ?, updated_at = ?
+            WHERE workspace_id = ? AND LOWER(email) = ? AND unsubscribed = 0`,
+        )
+        .bind(at, at, workspaceId, email),
+    )
+  }
+
   if (statements.length > 0) await ctx.sql.batch(statements)
 
   // --- 6. Cache and fan out ------------------------------------------------
@@ -483,7 +520,7 @@ export async function consumeEvents(
     // Suppressions are mirrored into KV because they are read once per
     // recipient on every send; a database round trip there would dominate.
     ...suppressionRows.map((row) =>
-      ctx.kv.put(
+      ctx.suppressionKv.put(
         kvKey.suppression(row.workspaceId, row.email),
         JSON.stringify({ reason: row.reason, expires_at: row.expiresAt }),
         row.expiresAt
