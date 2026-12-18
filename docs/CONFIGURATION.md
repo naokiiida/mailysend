@@ -148,7 +148,7 @@ them entirely.
 | Transport | Variables |
 |---|---|
 | Cloudflare | Nothing. The `send_email` binding is used when it is present; `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` are only needed for the REST fallback |
-| Amazon SES | `SES_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, optionally `SES_CONFIGURATION_SET` |
+| Amazon SES | `SES_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, optionally `SES_CONFIGURATION_SET`; `SES_SNS_TOPIC_ARN` (comma-separated) to accept bounce/complaint events at `/v1/ingest/ses` for the default workspace — see [SENDING.md](SENDING.md) |
 | Resend | `RESEND_API_KEY` |
 | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` (`tls` \| `starttls` \| `none`), `SMTP_USER`, `SMTP_PASS` |
 
