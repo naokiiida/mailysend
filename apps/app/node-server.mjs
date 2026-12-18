@@ -163,7 +163,17 @@ const server = createServer(async (req, res) => {
     }
 
     const response = await app.fetch(toRequest(req, origin))
-    res.writeHead(response.status, Object.fromEntries(response.headers))
+    // `Object.fromEntries(response.headers)` keeps one value per name, so a
+    // response that sets two cookies (every sign-in sets the session cookie and
+    // clears the demo-tour one) lost the first and the browser never got a
+    // session. `set-cookie` is the one header that must stay a list.
+    const headers = {}
+    for (const [name, value] of response.headers) {
+      if (name !== 'set-cookie') headers[name] = value
+    }
+    const cookies = response.headers.getSetCookie()
+    if (cookies.length > 0) headers['set-cookie'] = cookies
+    res.writeHead(response.status, headers)
     if (!response.body) return res.end()
     await Readable.fromWeb(response.body).pipe(res)
   } catch (err) {
