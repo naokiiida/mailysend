@@ -78,9 +78,54 @@ at 200 messages a day. `Test connection` reports this as `unknown` rather than
 `ok`, because a sandbox account is not broken and is not ready either. Ask AWS
 for production access before you rely on it.
 
-**Events** arrive over SNS and need a configuration set with a subscription
-pointed at this instance. Without one, SES reports nothing back and
-`reportsEvents` is false — which the transport says, rather than assuming.
+**Events** — bounces, complaints, deliveries — arrive over Amazon SNS, and this
+is what keeps an address that bounced from being mailed again. Nothing flows
+until you wire it up, and until you do the instance does not suppress SES
+bounces or complaints at all. A sender that keeps mailing bad addresses is how an
+SES account ends up paused, so do this before the first real send.
+
+1. **Create an SNS topic** in the same region as your SES identity
+   (SNS → Topics → Create topic → *Standard*). Copy its ARN.
+2. **Create a configuration set** (SES → Configuration sets) and add an
+   **event destination** of type *Amazon SNS* that publishes to that topic.
+   Select at least **Bounce**, **Complaint** and **Delivery**; **Delivery delay**
+   and **Rejects** are useful too. Put the configuration set's name in
+   `SES_CONFIGURATION_SET` (or the SES provider's *Configuration set* field), so
+   every message MailySend sends carries it.
+3. **Tell MailySend which topic to trust.** Set the topic ARN as `sns_topic_arn`
+   on the SES provider (the *SNS topic ARN* field), or, for the default
+   workspace, as `SES_SNS_TOPIC_ARN`. Several ARNs may be separated by commas.
+   MailySend refuses every message from a topic it was not told about, and it
+   decides which workspace an event belongs to from the topic.
+4. **Subscribe this instance to the topic.** SNS → Subscriptions → Create:
+   protocol **HTTPS**, endpoint
+
+   ```
+   https://<your MS_PUBLIC_URL host>/v1/ingest/ses
+   ```
+
+   Leave *raw message delivery* **off** — MailySend verifies the SNS envelope.
+   Do step 3 first: MailySend confirms the subscription itself when SNS sends the
+   confirmation request, but only for a configured topic. The subscription should
+   show *Confirmed* within a few seconds.
+5. **Test it.** Send to `bounce@simulator.amazonses.com` and
+   `complaint@simulator.amazonses.com` (these work in the sandbox and do not
+   count against your bounce rate). Within a minute the first address is in
+   the suppression list as a hard bounce and the second as a complaint.
+
+How the endpoint protects itself: it takes no API key, because SNS cannot send
+one, so each message is checked instead. The `TopicArn` must be on the list above;
+the signing-certificate URL must be an `https://sns.<region>.amazonaws.com`
+address; and the RSA signature (SignatureVersion 1 or 2) must verify against that
+certificate over the fields AWS defines. Anything else gets a 403 and nothing is
+queued. A certificate that cannot be fetched gets a 503, which SNS retries.
+
+What is *not* checked: the certificate's own validity dates and chain (the
+check is that it came over HTTPS from an SNS hostname, as AWS's guidance
+describes), and there is no rate limit on the endpoint other than the platform's.
+A permanent (hard) bounce and any complaint suppress the address permanently; a
+complaint also unsubscribes the matching contact in every audience. Transient
+bounces suppress only for a few days.
 
 ## Resend
 
