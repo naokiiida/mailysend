@@ -120,18 +120,33 @@ describe('POST unsubscribes', () => {
 describe('invalid token', () => {
   it('is a 400 in English by default and never touches the database', async () => {
     const { h } = await setup()
-    for (const init of [{}, form('confirm=1')]) {
-      const res = await call(h, 'not-a-token', init)
-      expect(res.status).toBe(400)
-      expect(await res.text()).toBe('This unsubscribe link is not valid.')
-    }
+    const page = await call(h, 'not-a-token', {})
+    expect(page.status).toBe(400)
+    expect(await page.text()).toContain('This unsubscribe link is not valid.')
+    const post = await call(h, 'not-a-token', form('confirm=1'))
+    expect(post.status).toBe(400)
+    expect(await post.text()).toBe('This unsubscribe link is not valid.')
     expect(await suppressed(h)).toEqual([])
   })
 
   it('follows the browser, since it names no workspace', async () => {
     const { h } = await setup()
-    const res = await call(h, 'not-a-token', { headers: { 'accept-language': 'ja-JP,ja;q=0.9' } })
+    const res = await call(h, 'not-a-token', {
+      method: 'POST',
+      headers: { 'accept-language': 'ja-JP,ja;q=0.9' },
+    })
     expect(await res.text()).toBe('この配信停止リンクは無効です。')
+  })
+
+  it('shows a person following a broken link a styled page, in their language', async () => {
+    const { h } = await setup()
+    const res = await call(h, 'not-a-token', { headers: { 'accept-language': 'ja' } })
+    expect(res.status).toBe(400)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    const html = await res.text()
+    expect(html).toContain('<html lang="ja">')
+    expect(html).toContain('このリンクは使えません')
+    expect(html).not.toContain('<form')
   })
 })
 

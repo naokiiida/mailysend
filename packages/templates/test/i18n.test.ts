@@ -15,6 +15,9 @@ import {
 // to a Japanese reader.
 const KEYS: MessageKey[] = [
   'unsubscribe.invalid',
+  'unsubscribe.invalid.title',
+  'unsubscribe.invalid.heading',
+  'unsubscribe.invalid.body',
   'unsubscribe.done.text',
   'unsubscribe.confirm.title',
   'unsubscribe.confirm.heading',

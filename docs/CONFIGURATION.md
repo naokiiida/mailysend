@@ -166,7 +166,7 @@ deployment.
 | Setting | Values | Default | Effect |
 |---|---|---|---|
 | `recipient_locale` | `en`, `ja`, `auto` | `en` | Language of the unsubscribe page, its error message, the one-click response, the footer link that broadcasts append, and the preference-centre defaults. `auto` follows the reader's `Accept-Language` on a *page*; a message has no reader yet, so mail falls back to English |
-| `sender_identification` | text, up to 1,000 characters, or `null` | `null` | Sender name and postal address, shown under the unsubscribe link in the *default* footer of a broadcast. Several jurisdictions expect it on marketing mail (Japan's 特定電子メール法 among them) — MailySend does not know which wording yours requires, so it prints exactly what you write |
+| `sender_identification` | text, up to 1,000 characters, or `null` | `null` | Sender name, postal address and a contact for complaints, shown under the unsubscribe link in the *default* footer of a broadcast. Several jurisdictions expect it on marketing mail (Japan's 特定電子メール法 among them) — MailySend does not know which wording yours requires, so it prints exactly what you write. Under 特定電子メール法 the sender's name, address and a complaints contact are commonly expected; check with a lawyer |
 
 Both are cosmetic for existing deployments: unset means English and no sender
 line, which is what every earlier version rendered.

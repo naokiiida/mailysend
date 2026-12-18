@@ -149,6 +149,11 @@ export async function handleUnsubscribe(
   const claims = await verifyTrackingToken(env.MS_SECRET, token)
   if (!claims) {
     const locale = parseAcceptLanguage(acceptLanguage) ?? 'en'
+    // A person following a broken link gets a page; a machine POSTing (RFC 8058)
+    // gets the one plain line it can log.
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      return htmlResponse(unsubscribePage(locale, 'invalid'), 400)
+    }
     return new Response(t(locale, 'unsubscribe.invalid'), {
       status: 400,
       headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
@@ -186,8 +191,9 @@ async function isConfirmedFormPost(request: Request): Promise<boolean> {
   }
 }
 
-const htmlResponse = (body: string): Response =>
+const htmlResponse = (body: string, status = 200): Response =>
   new Response(body, {
+    status,
     headers: {
       'content-type': 'text/html; charset=utf-8',
       // Never cached, never indexed, never leaked through a Referer: the URL is
@@ -264,7 +270,7 @@ const PAGE_STYLE = `
 const escapeText = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export function unsubscribePage(locale: Locale, state: 'confirm' | 'done'): string {
+export function unsubscribePage(locale: Locale, state: 'confirm' | 'done' | 'invalid'): string {
   const key = (name: string) => `unsubscribe.${state}.${name}` as MessageKey
   const text = (name: string) => escapeText(t(locale, key(name)))
   const form =

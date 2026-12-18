@@ -23,6 +23,10 @@ export const DEFAULT_LOCALE: Locale = 'en'
 const en = {
   // --- unsubscribe -----------------------------------------------------------
   'unsubscribe.invalid': 'This unsubscribe link is not valid.',
+  'unsubscribe.invalid.title': 'Link not valid',
+  'unsubscribe.invalid.heading': "This link doesn't work",
+  'unsubscribe.invalid.body':
+    'This unsubscribe link is not valid. Check that the whole link was copied from the email, then try again.',
   /** Plain-text body of the RFC 8058 one-click response. */
   'unsubscribe.done.text': 'Unsubscribed.',
   'unsubscribe.confirm.title': 'Unsubscribe',
@@ -44,7 +48,7 @@ const en = {
   'preferences.topic.product.description':
     'New features and changes that affect how you use the product.',
   'preferences.topic.news.name': 'Company news',
-  'preferences.topic.news.description': 'Occasional announcements. Never more than once a month.',
+  'preferences.topic.news.description': 'Occasional announcements from the company.',
 } as const
 
 export type MessageKey = keyof typeof en
@@ -52,16 +56,19 @@ type Catalog = Record<MessageKey, string>
 
 const ja: Catalog = {
   'unsubscribe.invalid': 'この配信停止リンクは無効です。',
+  'unsubscribe.invalid.title': 'リンクが無効です',
+  'unsubscribe.invalid.heading': 'このリンクは使えません',
+  'unsubscribe.invalid.body':
+    'この配信停止リンクは無効です。メール内のリンクが途中で切れていないか確認のうえ、もう一度お試しください。',
   'unsubscribe.done.text': '配信を停止しました。',
   'unsubscribe.confirm.title': '配信停止',
   'unsubscribe.confirm.heading': 'メールの配信を停止しますか？',
-  'unsubscribe.confirm.body':
-    'ボタンを押すと、この送信元からのメールが届かなくなります。ボタンを押すまでは何も変わりません。',
+  'unsubscribe.confirm.body': 'ボタンを押すと、この送信元からのメールが届かなくなります。',
   'unsubscribe.confirm.button': '配信を停止する',
   'unsubscribe.done.title': '配信停止の完了',
   'unsubscribe.done.heading': '配信を停止しました',
   'unsubscribe.done.body':
-    '今後、この送信元からのメールは届きません。すでに送信の準備が進んでいるメールが届く場合は、数分ほどかかることがあります。',
+    '今後、この送信元からのメールは届きません。すでに配信準備中のメールは、届く場合があります。',
   'footer.unsubscribe': '配信停止はこちら',
   'preferences.headline': '受け取るメールを選択してください',
   'preferences.body':
@@ -69,8 +76,7 @@ const ja: Catalog = {
   'preferences.topic.product.name': '製品のお知らせ',
   'preferences.topic.product.description': '新機能や、ご利用方法に関わる変更をお知らせします。',
   'preferences.topic.news.name': '会社からのお知らせ',
-  'preferences.topic.news.description':
-    'ときどき発表をお送りします。月に1回を超えることはありません。',
+  'preferences.topic.news.description': 'ときどき、会社からのお知らせをお送りします。',
 }
 
 const CATALOGS: Record<Locale, Catalog> = { en, ja }
