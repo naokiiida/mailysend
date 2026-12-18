@@ -64,7 +64,22 @@ async function wire(): Promise<Wired> {
   return { h, queued, sent, broadcast: registry.namespace('Broadcast') }
 }
 
-async function seed(h: Harness, emails: string[]) {
+interface SeedContact {
+  email: string
+  first_name?: string | null
+  last_name?: string | null
+  data?: Record<string, unknown> | null
+}
+
+interface SeedBody {
+  subject: string
+  html: string | null
+  text: string | null
+}
+
+async function seed(h: Harness, input: (string | SeedContact)[], body?: SeedBody) {
+  const contacts = input.map((c) => (typeof c === 'string' ? { email: c } : c) as SeedContact)
+  const emails = contacts.map((c) => c.email)
   const now = new Date().toISOString()
   const audienceId = newId('audience')
   const broadcastId = newId('broadcast')
@@ -74,15 +89,26 @@ async function seed(h: Harness, emails: string[]) {
     .run()
 
   const ids: string[] = []
-  for (const email of emails) {
+  for (const contact of contacts) {
     const id = newId('contact')
     ids.push(id)
     await h.sql
       .prepare(
-        `INSERT INTO contacts (id, workspace_id, audience_id, email, created_at, updated_at)
-         VALUES (?,?,?,?,?,?)`,
+        `INSERT INTO contacts (id, workspace_id, audience_id, email, first_name, last_name, data,
+                               created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?)`,
       )
-      .bind(id, WS, audienceId, email, now, now)
+      .bind(
+        id,
+        WS,
+        audienceId,
+        contact.email,
+        contact.first_name ?? null,
+        contact.last_name ?? null,
+        contact.data ? JSON.stringify(contact.data) : null,
+        now,
+        now,
+      )
       .run()
   }
 
@@ -113,11 +139,94 @@ async function seed(h: Harness, emails: string[]) {
   // Exactly what `storeBodies` writes: content fields, and no sender.
   await h.blob.put(
     r2Key.broadcastBody(WS, broadcastId),
-    JSON.stringify({ subject: 'Hello', html: '<p>Hi</p>', text: null, preview_text: null }),
+    JSON.stringify({
+      ...(body ?? { subject: 'Hello', html: '<p>Hi</p>', text: null }),
+      preview_text: null,
+    }),
   )
 
   return { broadcastId, ids: ids.sort() }
 }
+
+async function runBroadcast(w: Wired, broadcastId: string, ids: string[], total: number) {
+  const stub = w.broadcast.get(doName('Broadcast', WS, broadcastId)) as never as {
+    prepare(input: unknown): Promise<void>
+    alarm(): Promise<void>
+  }
+  await stub.prepare({
+    broadcastId,
+    workspaceId: WS,
+    throttlePerMinute: 6_000_000,
+    totalRecipients: total,
+    minId: ids[0],
+    maxId: ids.at(-1),
+  })
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await stub.alarm()
+    const jobs = w.queued.splice(0)
+    const messages = jobs.map((body) => ({
+      id: 'm',
+      timestamp: new Date(),
+      body,
+      attempts: 1,
+      ack() {},
+      retry() {
+        throw new Error('a page was retried')
+      },
+    }))
+    await runWithEnv(w.h.env, { waitUntil: () => {} }, () =>
+      consumeBroadcastPages({ queue: 'ms-broadcast-pages', messages } as never, w.h.env),
+    )
+    const row = await w.h.sql
+      .prepare('SELECT status FROM broadcasts WHERE id = ?')
+      .bind(broadcastId)
+      .first<{ status: string }>()
+    if (row?.status === 'sent') break
+  }
+}
+
+describe('merge fields in a broadcast', () => {
+  it('expands per-contact fields, escapes html, and leaves the unsubscribe placeholder alone', async () => {
+    const w = await wire()
+    const { broadcastId, ids } = await seed(
+      w.h,
+      [
+        { email: 'a@example.com', first_name: '太郎', last_name: '山田', data: { plan: 'Pro' } },
+        { email: 'b@example.com', first_name: '<b>Eve</b>', data: { plan: '5 > 3 & "x"' } },
+        { email: 'c@example.com' },
+      ],
+      {
+        subject: 'Hi {{first_name}}',
+        html: '<p>Hello {{first_name}} {{last_name}} ({{email}}) on {{plan}} / {{contact.first_name}}</p><a href="{{unsubscribe_url}}">u</a>',
+        text: 'Hello {{first_name}} {{default plan "none"}}',
+      },
+    )
+    await runBroadcast(w, broadcastId, ids, 3)
+
+    const by = Object.fromEntries(w.sent.map((m) => [m.to[0], m])) as Record<string, any>
+    expect(Object.keys(by).sort()).toEqual(['a@example.com', 'b@example.com', 'c@example.com'])
+
+    expect(by['a@example.com'].subject).toBe('Hi 太郎')
+    expect(by['a@example.com'].html).toContain(
+      '<p>Hello 太郎 山田 (a@example.com) on Pro / 太郎</p>',
+    )
+    expect(by['a@example.com'].text).toBe('Hello 太郎 Pro')
+
+    // contact data is never markup, in the html part; in text it is verbatim.
+    expect(by['b@example.com'].html).toContain('&lt;b&gt;Eve&lt;/b&gt;')
+    expect(by['b@example.com'].html).not.toContain('<b>Eve')
+    expect(by['b@example.com'].html).toContain('5 &gt; 3 &amp; &quot;x&quot;')
+    expect(by['b@example.com'].subject).toBe('Hi <b>Eve</b>')
+
+    // Missing values render empty, and the contact still gets its mail.
+    expect(by['c@example.com'].subject).toBe('Hi ')
+    expect(by['c@example.com'].text).toBe('Hello  none')
+
+    // The send consumer resolves this per message, so it must survive.
+    for (const m of w.sent) expect(m.html).toContain('href="{{unsubscribe_url}}"')
+  })
+})
 
 describe('a broadcast end to end', () => {
   it('queues its page jobs, sends every recipient once, and ends as sent', async () => {
