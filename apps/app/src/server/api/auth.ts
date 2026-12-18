@@ -179,19 +179,23 @@ async function deliverCode(
     { workspaceId, environment: 'live', scopes: ['*'] },
     background,
   )
-  await acceptEmail(ctx, {
-    from: `MailySend <security@${domain.name}>`,
-    to: [email],
-    subject: `${code} is your MailySend sign-in code`,
-    text:
-      `Your sign-in code is ${code}.\n\n` +
-      'It expires in ten minutes and can be used once. ' +
-      'If you did not ask for it, someone has your email address and nothing else — ' +
-      'no action is needed.\n',
-    // A sign-in code that lands in an engagement report is a privacy leak and a
-    // deliverability problem; neither tracking pixel belongs on it.
-    tags: [{ name: 'kind', value: 'login_code' }],
-  })
+  await acceptEmail(
+    ctx,
+    {
+      from: `MailySend <security@${domain.name}>`,
+      to: [email],
+      subject: `${code} is your MailySend sign-in code`,
+      text:
+        `Your sign-in code is ${code}.\n\n` +
+        'It expires in ten minutes and can be used once. ' +
+        'If you did not ask for it, someone has your email address and nothing else — ' +
+        'no action is needed.\n',
+      // A sign-in code that lands in an engagement report is a privacy leak and a
+      // deliverability problem; neither tracking pixel belongs on it.
+      tags: [{ name: 'kind', value: 'login_code' }],
+    },
+    { transactional: true },
+  )
   return 'sent'
 }
 

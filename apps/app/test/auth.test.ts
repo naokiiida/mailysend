@@ -158,3 +158,41 @@ describe('the CLI device flow', () => {
     expect(response.status).toBe(401)
   })
 })
+
+/**
+ * A marketing unsubscribe is a request to stop *marketing*. It was written into
+ * the same suppression list a hard bounce goes to, and `acceptEmail` treated
+ * both alike, so a person who pressed Unsubscribe on a newsletter could no
+ * longer receive the sign-in code for their own instance. Mail the recipient
+ * asked for still goes; an address that bounced or complained still does not.
+ */
+describe('a sign-in code and the suppression list', () => {
+  const suppress = (email: string, reason: string) =>
+    (h.env.SUPPRESSIONS as unknown as { put(k: string, v: string): Promise<void> }).put(
+      `sup:ws_default:${email}`,
+      JSON.stringify({ reason, at: new Date().toISOString() }),
+    )
+  const codesQueued = async (email: string) =>
+    (
+      await h.sql
+        .prepare(
+          "SELECT COUNT(*) AS n FROM messages WHERE to_addresses LIKE ? AND subject LIKE '%sign-in code%'",
+        )
+        .bind(`%${email}%`)
+        .first<{ n: number }>()
+    )?.n ?? 0
+
+  it('still sends to an address that unsubscribed from marketing', async () => {
+    await verifiedDomain(h)
+    await suppress('owner@acme.dev', 'unsubscribe')
+    await otp('owner@acme.dev')
+    expect(await codesQueued('owner@acme.dev')).toBe(1)
+  })
+
+  it('does not send to an address that hard-bounced', async () => {
+    await verifiedDomain(h)
+    await suppress('owner@acme.dev', 'hard_bounce')
+    await otp('owner@acme.dev')
+    expect(await codesQueued('owner@acme.dev')).toBe(0)
+  })
+})

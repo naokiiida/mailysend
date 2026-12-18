@@ -89,15 +89,37 @@ async function resolveDomain(ctx: Ctx, fromAddress: string): Promise<DomainRow> 
   return row
 }
 
-/** Suppression is the one KV read on every send, which is why it lives in KV. */
-async function filterSuppressed(ctx: Ctx, recipients: string[]): Promise<string[]> {
+/**
+ * Suppression is the one KV read on every send, which is why it lives in KV.
+ *
+ * With `transactional`, an entry whose reason is `unsubscribe` does not count:
+ * unsubscribing is a request to stop marketing, not a request to stop the
+ * sign-in code the same person asks for. Bounces and complaints still block.
+ */
+async function filterSuppressed(
+  ctx: Ctx,
+  recipients: string[],
+  transactional = false,
+): Promise<string[]> {
   const hits = await Promise.all(
     recipients.map(async (address) => {
       const key = kvKey.suppression(ctx.workspace.id, normalizeForSuppression(address))
-      return (await ctx.suppressions.get(key)) ? address : null
+      const value = await ctx.suppressions.get(key)
+      if (!value) return null
+      if (transactional && suppressionReason(value) === 'unsubscribe') return null
+      return address
     }),
   )
   return hits.filter((v): v is string => v !== null)
+}
+
+const suppressionReason = (value: string): string | null => {
+  try {
+    const parsed = JSON.parse(value) as { reason?: unknown }
+    return typeof parsed.reason === 'string' ? parsed.reason : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -168,6 +190,11 @@ export interface AcceptOptions {
    * Bulk traffic still queues, because that is what a queue is good at.
    */
   immediate?: boolean
+  /**
+   * Mail the recipient asked for (a sign-in code, an invite). A marketing
+   * unsubscribe does not stop it; a bounce or complaint still does.
+   */
+  transactional?: boolean
 }
 
 export async function acceptEmail(
@@ -196,6 +223,7 @@ export async function acceptEmail(
     suppressed = await filterSuppressed(
       ctx,
       all.map((a) => a.address),
+      opts.transactional,
     )
     // If *every* recipient is suppressed the send is refused outright — silently
     // accepting a message with nobody to deliver it to would show up in the

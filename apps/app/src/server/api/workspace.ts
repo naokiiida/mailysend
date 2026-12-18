@@ -286,15 +286,19 @@ workspace.post('/invites', async (c) => {
   if (domain) {
     const link = `${ctx.publicUrl}/sign-in?invite=${encodeURIComponent(token)}`
     ctx.background(
-      acceptEmail(ctx, {
-        from: `MailySend <invites@${domain.name}>`,
-        to: [email],
-        subject: `You have been invited to ${ctx.workspace.name} on MailySend`,
-        text:
-          `You have been added to ${ctx.workspace.name} as ${body.role.replace('_', ' ')}.\n\n` +
-          `Accept the invitation: ${link}\n\nThe link expires in seven days.\n`,
-        tags: [{ name: 'kind', value: 'invite' }],
-      }).catch((err) => {
+      acceptEmail(
+        ctx,
+        {
+          from: `MailySend <invites@${domain.name}>`,
+          to: [email],
+          subject: `You have been invited to ${ctx.workspace.name} on MailySend`,
+          text:
+            `You have been added to ${ctx.workspace.name} as ${body.role.replace('_', ' ')}.\n\n` +
+            `Accept the invitation: ${link}\n\nThe link expires in seven days.\n`,
+          tags: [{ name: 'kind', value: 'invite' }],
+        },
+        { transactional: true },
+      ).catch((err) => {
         console.error('[workspace] invite email failed', err)
       }),
     )
