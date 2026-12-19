@@ -58,7 +58,7 @@ const ENGAGEMENT_EVENTS = new Set(['opened', 'clicked'])
  */
 const AUDIENCE_LABEL: Record<string, string> = {
   human: 'human',
-  mpp: 'mpp — prefetch, not a read',
+  mpp: 'Apple Mail — may be automatic',
   bot: 'bot',
   scanner: 'scanner',
   proxy_prefetch: 'proxy prefetch, not a read',

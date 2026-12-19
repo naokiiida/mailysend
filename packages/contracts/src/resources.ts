@@ -400,6 +400,8 @@ export const Broadcast = z.object({
       bounced: z.number().int(),
       complained: z.number().int(),
       unsubscribed: z.number().int(),
+      /** Recipients whose only open was Apple Mail's (may be automatic); not in `opened`. */
+      apple_opened: z.number().int().optional(),
     })
     .optional(),
 })

@@ -45,6 +45,7 @@ export const BroadcastProgress = ({ broadcast }: { broadcast: BroadcastRecord })
 
   const current = live.data ?? broadcast
   const stats = current.stats ?? ZERO
+  const appleOpened = current.stats?.apple_opened ?? 0
   const percent = stats.total === 0 ? 0 : Math.min(100, (stats.sent / stats.total) * 100)
   const rate = current.throttle_per_minute
 
@@ -161,7 +162,17 @@ export const BroadcastProgress = ({ broadcast }: { broadcast: BroadcastRecord })
           <Metric
             size="sm"
             value={ratio(stats.opened, stats.delivered)}
-            label={`opened · ${num(stats.opened)} of ${num(stats.delivered)} delivered`}
+            label={`opened, human · ${num(stats.opened)} of ${num(stats.delivered)} delivered`}
+          />
+          <Metric
+            size="sm"
+            value={ratio(appleOpened, stats.delivered)}
+            label={`Apple Mail, may be automatic · ${num(appleOpened)} of ${num(stats.delivered)} delivered`}
+          />
+          <Metric
+            size="sm"
+            value={ratio(stats.opened, stats.delivered - appleOpened)}
+            label={`opened, human · ${num(stats.opened)} of ${num(stats.delivered - appleOpened)} delivered, Apple-only left out`}
           />
           <Metric
             size="sm"
@@ -185,10 +196,12 @@ export const BroadcastProgress = ({ broadcast }: { broadcast: BroadcastRecord })
           />
         </MetricGrid>
         <p className="m-0 max-w-[70ch] text-[12.5px] text-muted-2">
-          Opens and clicks count once per recipient, and only hits classified as human: Apple Mail
-          Privacy Protection, image-proxy prefetches and bots are left out. The classifier works
-          from the user agent alone today, so some machine opens still get through and some real
-          ones may not; the open-rates guide says which rules are live.
+          Opens and clicks count once per recipient. An open counts as human when a human-looking
+          client fetched the image or the recipient clicked a link. Apple Mail sends the same bare
+          user agent whether Mail Privacy Protection loaded the image in the background or the
+          reader opened it, so recipients whose only open came from Apple Mail are counted apart:
+          some of them read the message, some did not. A later click moves them to human. Image
+          proxies and bots are left out.
         </p>
       </PageSection>
 

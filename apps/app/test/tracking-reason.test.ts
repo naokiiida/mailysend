@@ -61,6 +61,19 @@ describe('the classifier reason is stored with the event', () => {
     expect(sent[0]?.events[0]?.ip).toBe('17.58.0.1')
   })
 
+  it('puts a bare Mozilla/5.0 open in the Apple bucket, not human', async () => {
+    await handleOpen(
+      new Request(`https://mail.acme.dev/o/${await token()}.gif`, {
+        headers: { 'user-agent': 'Mozilla/5.0' },
+      }),
+      h.env,
+      `${await token()}.gif`,
+    )
+    const event = sent[0]?.events[0]
+    expect(event?.audience_class).toBe('mpp')
+    expect(event?.diagnostic).toBe('Apple Mail: bare Mozilla/5.0, may be automatic')
+  })
+
   it('a click carries the reason too', async () => {
     await h.env.CACHE.put(kvKey.link('ws_default', 'link_1'), 'https://acme.dev/post')
     const t = await token('link_1')
