@@ -185,9 +185,10 @@ export const BroadcastProgress = ({ broadcast }: { broadcast: BroadcastRecord })
           />
         </MetricGrid>
         <p className="m-0 max-w-[70ch] text-[12.5px] text-muted-2">
-          Opens here are raw: an Apple Mail Privacy Protection prefetch counts as one. The
-          privacy-adjusted figure lives on the overview, where the bot and MPP classes are split out
-          of both sides of the ratio.
+          Opens and clicks count once per recipient, and only hits classified as human: Apple Mail
+          Privacy Protection, image-proxy prefetches and bots are left out. The classifier works
+          from the user agent alone today, so some machine opens still get through and some real
+          ones may not; the open-rates guide says which rules are live.
         </p>
       </PageSection>
 
