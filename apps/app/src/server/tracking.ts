@@ -115,10 +115,12 @@ export async function handleClick(request: Request, env: Env, token: string): Pr
 /**
  * One-click unsubscribe.
  *
- * `POST` is the RFC 8058 path that Gmail and Yahoo call directly; `GET` renders
- * a confirmation page for a human who clicked the footer link. Both must work,
- * and the POST must succeed without any user interaction at all — a
- * one-click endpoint that shows a form fails the requirement it exists for.
+ * `POST` is the RFC 8058 path that Gmail and Yahoo call directly, and must
+ * succeed without any user interaction. `GET` is a person (or a link scanner)
+ * opening the footer link: it only shows a page whose button POSTs back here.
+ * It must not act, because Defender-style scanners open every link in a
+ * message before the reader does, and an acting GET unsubscribed people who
+ * never asked. HEAD never acts either.
  */
 export async function handleUnsubscribe(
   request: Request,
@@ -130,12 +132,20 @@ export async function handleUnsubscribe(
 
   if (request.method === 'POST') {
     await unsubscribe(env, claims.workspaceId, claims.emailId)
+    // The page's button asks for HTML; a mailbox provider's one-click POST
+    // does not, and wants nothing but a 200.
+    if ((request.headers.get('accept') ?? '').includes('text/html')) {
+      return new Response(DONE_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    }
     return new Response('Unsubscribed.', { status: 200, headers: { 'content-type': 'text/plain' } })
   }
 
-  await unsubscribe(env, claims.workspaceId, claims.emailId)
-  return new Response(CONFIRMATION_PAGE, {
-    headers: { 'content-type': 'text/html; charset=utf-8' },
+  return new Response(request.method === 'HEAD' ? null : CONFIRM_PAGE, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
+    },
   })
 }
 
@@ -189,21 +199,43 @@ async function unsubscribe(env: Env, workspaceId: string, emailId: string): Prom
   }
 }
 
-const CONFIRMATION_PAGE = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+const page = (title: string, body: string): string => `<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Unsubscribed</title>
+<title>${title}</title>
 <style>
   :root { color-scheme: light }
   body { margin:0; min-height:100vh; display:grid; place-items:center; background:#F6F3EC; color:#14120F;
-         font:400 16px/1.5 'Instrument Sans', system-ui, -apple-system, sans-serif }
-  main { max-width:420px; padding:40px 28px; text-align:center; background:#FDFCFA;
+         font:400 16px/1.6 'Instrument Sans', system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif }
+  main { max-width:440px; padding:40px 28px; text-align:center; background:#FDFCFA;
          border:1px solid #E2DCD1; border-radius:16px }
-  h1 { font-size:24px; font-weight:500; letter-spacing:-0.02em; margin:0 0 10px }
-  p { margin:0; color:#56514A }
+  h1 { font-size:22px; font-weight:600; margin:0 0 10px }
+  p { margin:0 0 8px; color:#56514A }
+  p.en { font-size:14px }
+  button { margin-top:18px; padding:12px 28px; font:inherit; font-weight:600; color:#FDFCFA;
+           background:#14120F; border:0; border-radius:10px; cursor:pointer }
 </style></head>
-<body><main>
-  <h1>You're unsubscribed</h1>
-  <p>You won't receive further messages from this sender. It can take a few minutes for anything already queued to stop.</p>
-</main></body></html>`
+<body><main>${body}</main></body></html>`
+
+// The form posts back to this same URL; action is left empty so it works on
+// whichever host served the link.
+const CONFIRM_PAGE = page(
+  '配信停止 / Unsubscribe',
+  `
+  <h1>配信停止の確認</h1>
+  <p>下のボタンを押すと、この送信者からのメール配信を停止します。</p>
+  <p class="en">Press the button to stop receiving email from this sender.</p>
+  <form method="post" action="">
+    <input type="hidden" name="confirm" value="1">
+    <button type="submit">配信を停止する / Unsubscribe</button>
+  </form>`,
+)
+
+const DONE_PAGE = page(
+  '配信を停止しました / Unsubscribed',
+  `
+  <h1>配信を停止しました</h1>
+  <p>今後、この送信者からのメールは届きません。送信待ちのものが止まるまで数分かかることがあります。</p>
+  <p class="en">You won't receive further messages from this sender. Anything already queued can take a few minutes to stop.</p>`,
+)
