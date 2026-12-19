@@ -73,6 +73,9 @@ const env: Env = {
   // than a hardcoded localhost would be behind a proxy or on workers.dev.
   MS_PUBLIC_URL: process.env.MS_PUBLIC_URL ?? '',
   ...(process.env.MS_TRACKING_URL ? { MS_TRACKING_URL: process.env.MS_TRACKING_URL } : {}),
+  ...(process.env.MS_DEBUG_TRACKING_IP
+    ? { MS_DEBUG_TRACKING_IP: process.env.MS_DEBUG_TRACKING_IP }
+    : {}),
   MS_SECRET: configuredSecret(),
   ...(process.env.MS_DATA_KEY ? { MS_DATA_KEY: process.env.MS_DATA_KEY } : {}),
   ...(process.env.MS_DEFAULT_PROVIDER

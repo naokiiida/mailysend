@@ -15,6 +15,12 @@ export interface Env {
   MS_MODE: 'single' | 'saas'
   MS_PUBLIC_URL: string
   MS_TRACKING_URL?: string
+  /**
+   * Set to `1` only for a short, owner-run test: opens and clicks then keep the
+   * requester IP in message_events.ip. Off by default because a recipient IP is
+   * personal data; NULL the column once the test is done.
+   */
+  MS_DEBUG_TRACKING_IP?: string
   /** Signs tracking tokens, reply tokens and unsubscribe links. */
   MS_SECRET: string
   /** Encrypts provider credentials at rest. */
