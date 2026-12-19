@@ -12,6 +12,11 @@ import { type Harness, harness } from './harness.ts'
  *
  * GET now only shows a page with a button; the state changes on POST, which is
  * both that button and the RFC 8058 one-click POST that Gmail and Yahoo send.
+ *
+ * The page's language follows the workspace's `recipient_locale` (English when
+ * unset); this deployment sends Japanese mail, so the workspace here is `ja`.
+ * Which POST is the button is decided by `confirm=1` in the form body, not by
+ * the Accept header. Wording per locale is covered in unsubscribe-page.test.ts.
  */
 
 let h: Harness
@@ -35,6 +40,12 @@ beforeEach(async () => {
                'con_1', ?)`,
     )
     .bind(now)
+    .run()
+  await h.sql
+    .prepare(
+      `INSERT INTO settings (workspace_id, key, value, updated_at) VALUES ('ws_default', 'recipient_locale', ?, ?)`,
+    )
+    .bind(JSON.stringify('ja'), now)
     .run()
   token = await signTrackingToken(h.env.MS_SECRET, {
     emailId: 'em_1',
@@ -109,8 +120,30 @@ describe('the unsubscribe link', () => {
     expect(await suppressed()).toBe(1)
   })
 
-  it('does not act on HEAD', async () => {
-    await handleUnsubscribe(new Request(url(), { method: 'HEAD' }), h.env, token)
+  it('does not act on HEAD, and answers it with headers only', async () => {
+    const res = await handleUnsubscribe(new Request(url(), { method: 'HEAD' }), h.env, token)
+    expect(res.status).toBe(200)
+    expect(res.body).toBeNull()
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     expect(await suppressed()).toBe(0)
+  })
+
+  it('answers the one-click POST with plain text, not the page, even if it accepts HTML', async () => {
+    const res = await handleUnsubscribe(
+      new Request(url(), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'text/html,*/*',
+        },
+        body: 'List-Unsubscribe=One-Click',
+      }),
+      h.env,
+      token,
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/plain')
+    expect(await suppressed()).toBe(1)
   })
 })

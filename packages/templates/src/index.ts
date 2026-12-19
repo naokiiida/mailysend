@@ -46,6 +46,15 @@ export {
   renderHandlebars,
 } from './handlebars.ts'
 export { decodeEntities, escapeHtml, escapeUrlAttr, isSafeUrl } from './html.ts'
+export type { Locale, MessageKey } from './i18n.ts'
+export {
+  DEFAULT_LOCALE,
+  isLocale,
+  LOCALES,
+  parseAcceptLanguage,
+  resolveLocale,
+  t,
+} from './i18n.ts'
 export type { InlineResult } from './inline.ts'
 export { ensureTableLayout, inlineCss } from './inline.ts'
 export type { MjmlOptions, MjmlResult } from './mjml.ts'

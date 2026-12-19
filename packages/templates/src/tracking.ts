@@ -1,4 +1,5 @@
-import { escapeUrlAttr, isSafeUrl, parseAttrs, scanTags } from './html.ts'
+import { escapeHtml, escapeUrlAttr, isSafeUrl, parseAttrs, scanTags } from './html.ts'
+import { DEFAULT_LOCALE, type Locale, t } from './i18n.ts'
 
 /**
  * Post-processing applied by the send path, after rendering.
@@ -95,6 +96,16 @@ export interface UnsubscribeOptions {
   footerHtml?: string
   /** Suppresses the appended footer when no placeholder was found. */
   appendFooter?: boolean
+  /** Language of the default footer's link text. Defaults to English. */
+  locale?: Locale
+  /**
+   * Who is sending and where to reach them — typically the sender's name and
+   * postal address, which several jurisdictions (Japan's 特定電子メール法
+   * among them) expect on marketing mail. Plain text; shown under the
+   * unsubscribe link in the *default* footer and escaped here. A custom
+   * `footerHtml` owns its own content and ignores this.
+   */
+  senderIdentification?: string | null
 }
 
 /**
@@ -108,12 +119,26 @@ const PLACEHOLDERS = [
   /\{\{\{?\s*unsubscribe\s*\}?\}\}/gi,
 ]
 
-const DEFAULT_FOOTER = (url: string): string =>
-  '<div style="margin:24px 0 0;padding:16px 0 0;text-align:center;font-family:' +
-  "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" +
-  'font-size:12px;line-height:18px;color:#6b7280;">' +
-  `<a href="${escapeUrlAttr(url)}" ${NO_TRACK_ATTRIBUTE} style="color:#6b7280;text-decoration:underline;">` +
-  'Unsubscribe</a></div>'
+const DEFAULT_FOOTER = (
+  url: string,
+  locale: Locale = DEFAULT_LOCALE,
+  senderIdentification?: string | null,
+): string => {
+  const sender = senderIdentification?.trim()
+  return (
+    '<div style="margin:24px 0 0;padding:16px 0 0;text-align:center;font-family:' +
+    "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial," +
+    (locale === 'ja' ? "'Hiragino Kaku Gothic ProN','Hiragino Sans',Meiryo," : '') +
+    'sans-serif;' +
+    'font-size:12px;line-height:18px;color:#6b7280;">' +
+    `<a href="${escapeUrlAttr(url)}" ${NO_TRACK_ATTRIBUTE} style="color:#6b7280;text-decoration:underline;">` +
+    `${escapeHtml(t(locale, 'footer.unsubscribe'))}</a>` +
+    (sender
+      ? `<div style="margin-top:8px;white-space:pre-line;">${escapeHtml(sender)}</div>`
+      : '') +
+    '</div>'
+  )
+}
 
 /**
  * Every bulk message needs a working unsubscribe in the body, not only in the
@@ -135,7 +160,8 @@ export const injectUnsubscribe = (html: string, options: UnsubscribeOptions): st
 
   if (replaced || options.appendFooter === false) return out
 
-  const footer = options.footerHtml ?? DEFAULT_FOOTER(options.url)
+  const footer =
+    options.footerHtml ?? DEFAULT_FOOTER(options.url, options.locale, options.senderIdentification)
   const close = out.toLowerCase().lastIndexOf('</body>')
   return close === -1 ? out + footer : out.slice(0, close) + footer + out.slice(close)
 }
@@ -145,4 +171,4 @@ export const hasUnsubscribe = (html: string): boolean =>
   PLACEHOLDERS.some((pattern) => {
     pattern.lastIndex = 0
     return pattern.test(html)
-  }) || /unsubscribe/i.test(html)
+  }) || /unsubscribe|配信停止|配信解除/i.test(html)

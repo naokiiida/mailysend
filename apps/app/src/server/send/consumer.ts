@@ -12,9 +12,17 @@ import {
 import { eventId } from '@mailysend/events'
 import type { QueueBatch, Sql } from '@mailysend/platform'
 import { buildMime, type OutboundMessage, type ProviderName, SendError } from '@mailysend/providers'
-import { htmlToText, injectTracking, injectUnsubscribe, renderTemplate } from '@mailysend/templates'
+import {
+  htmlToText,
+  injectTracking,
+  injectUnsubscribe,
+  renderTemplate,
+  resolveLocale,
+  t,
+} from '@mailysend/templates'
 import { tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
+import { readRecipientSettings } from '../recipient-settings.ts'
 import {
   normalizeSubject,
   resolveThreadBySql,
@@ -385,20 +393,38 @@ async function buildOutbound(
     emailId: envelope.email_id,
     workspaceId: envelope.workspace_id,
   })}`
+  // The workspace's locale and sender line only shape the footer we append,
+  // and we append one only to broadcasts — so only broadcasts pay for the
+  // settings read. Individual mail is byte-for-byte what it always was.
+  const footerSettings = envelope.broadcast_id
+    ? await readRecipientSettings(sql, envelope.workspace_id)
+    : null
+  // A message has no reader yet, so `auto` has nothing to follow and resolves
+  // to the default.
+  const locale = footerSettings ? resolveLocale(footerSettings.localeSetting) : undefined
   if (html)
-    html = injectUnsubscribe(html, { url: unsubUrl, appendFooter: Boolean(envelope.broadcast_id) })
+    html = injectUnsubscribe(html, {
+      url: unsubUrl,
+      appendFooter: Boolean(envelope.broadcast_id),
+      ...(footerSettings
+        ? { locale, senderIdentification: footerSettings.senderIdentification }
+        : {}),
+    })
   // HTML with no text alternative scores as machine-made, and leaves plain-text
   // readers with nothing. Derived here, after the unsubscribe link is resolved
   // and before tracking rewrites the links, so the text carries real URLs.
   if (html && !text) text = htmlToText(html)
   // The text part is read by plain-text clients and filters, so it needs the
-  // same placeholder resolution; a broadcast without a link gets one appended.
+  // same placeholder resolution; a broadcast without a link gets one appended,
+  // in the workspace's language and with its sender line, like the HTML footer.
   if (text) {
     const resolved = injectUnsubscribe(text, { url: unsubUrl, appendFooter: false })
-    text =
-      resolved === text && envelope.broadcast_id && !text.includes(unsubUrl)
-        ? `${text}\n\n配信停止 / Unsubscribe: ${unsubUrl}`
-        : resolved
+    if (resolved === text && footerSettings && !text.includes(unsubUrl)) {
+      const sender = footerSettings.senderIdentification?.trim()
+      text = `${text}\n\n${t(locale ?? 'en', 'footer.unsubscribe')}: ${unsubUrl}${sender ? `\n${sender}` : ''}`
+    } else {
+      text = resolved
+    }
   }
 
   // --- tracking ------------------------------------------------------------

@@ -170,9 +170,17 @@ describe('a broadcast is bulk mail whether or not the domain opted in', () => {
  * and a broadcast without any link there has no way out for them.
  */
 describe('the text part of a broadcast carries the unsubscribe link', () => {
-  async function sendBroadcast(text: string) {
+  async function sendBroadcast(text: string, settings: Record<string, string> = {}) {
     const h = await harness()
     const domainId = await verifiedDomain(h, 'acme.dev')
+    for (const [key, value] of Object.entries(settings)) {
+      await h.sql
+        .prepare(
+          `INSERT INTO settings (workspace_id, key, value, updated_at) VALUES ('ws_default', ?, ?, ?)`,
+        )
+        .bind(key, JSON.stringify(value), '2026-11-04T09:00:00.000Z')
+        .run()
+    }
     const sent: { text?: string; html?: string }[] = []
     h.env.SEND_EMAIL = {
       send: async (message: unknown) => {
@@ -239,6 +247,21 @@ describe('the text part of a broadcast carries the unsubscribe link', () => {
   it('appends a link when the text part has none', async () => {
     const m = await sendBroadcast('こんにちは')
     expect(m.text).toMatch(/^こんにちは\n\S*\n?[^\n]*https:\/\/mail\.acme\.dev\/u\/\S+/)
+  })
+
+  it('words the appended link in the workspace language, with its sender line', async () => {
+    const m = await sendBroadcast('こんにちは', {
+      recipient_locale: 'ja',
+      sender_identification: '株式会社サンプル 東京都千代田区1-1-1',
+    })
+    expect(m.text).toMatch(
+      /^こんにちは\n\n配信停止はこちら: https:\/\/mail\.acme\.dev\/u\/\S+\n株式会社サンプル 東京都千代田区1-1-1$/,
+    )
+  })
+
+  it('falls back to English when the workspace has no language set', async () => {
+    const m = await sendBroadcast('Hello')
+    expect(m.text).toMatch(/^Hello\n\nUnsubscribe: https:\/\/mail\.acme\.dev\/u\/\S+$/)
   })
 })
 
