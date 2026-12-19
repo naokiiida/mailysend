@@ -625,6 +625,7 @@ const METRICS = [
   'bounced',
   'complained',
   'unsubscribed',
+  'apple_opened',
 ] as const
 
 /**
@@ -642,7 +643,12 @@ const METRICS = [
  * - delivered: a delivery was recorded, or a later outcome proves one; the
  *   ladder drops a `delivered` that lands after `opened`, leaving delivered_at
  *   null on a message that was plainly delivered.
+ * - opened: a human open, or a human click (a click proves the open even when
+ *   the pixel was blocked or only an Apple Mail fetch was seen).
  * - unsubscribed: an `unsubscribed` event row for the message.
+ * - apple_opened: no human open or click, but an open classified `mpp` (Apple
+ *   Mail's bare `Mozilla/5.0`), which may be a background load or a person.
+ *   Read from message_events, so it stays 0 when EVENT_DETAIL is off.
  */
 async function readCounters(ctx: Ctx, broadcastId: string): Promise<Record<string, number>> {
   const { results } = await ctx.sql
@@ -650,13 +656,18 @@ async function readCounters(ctx: Ctx, broadcastId: string): Promise<Record<strin
       `SELECT s.variant AS variant,
               SUM(CASE WHEN m.state_rank >= 30 AND m.status NOT IN ('failed', 'canceled') THEN 1 ELSE 0 END) AS sent,
               SUM(CASE WHEN m.delivered_at IS NOT NULL OR m.status IN ('opened', 'clicked', 'complained') THEN 1 ELSE 0 END) AS delivered,
-              SUM(CASE WHEN m.open_count > 0 THEN 1 ELSE 0 END) AS opened,
+              SUM(CASE WHEN m.open_count > 0 OR m.click_count > 0 THEN 1 ELSE 0 END) AS opened,
               SUM(CASE WHEN m.click_count > 0 THEN 1 ELSE 0 END) AS clicked,
               SUM(CASE WHEN m.status = 'bounced' THEN 1 ELSE 0 END) AS bounced,
               SUM(CASE WHEN m.status = 'complained' THEN 1 ELSE 0 END) AS complained,
               SUM(CASE WHEN EXISTS (SELECT 1 FROM message_events e
                                      WHERE e.workspace_id = m.workspace_id AND e.message_id = m.id
-                                       AND e.type = 'unsubscribed') THEN 1 ELSE 0 END) AS unsubscribed
+                                       AND e.type = 'unsubscribed') THEN 1 ELSE 0 END) AS unsubscribed,
+              SUM(CASE WHEN m.open_count = 0 AND m.click_count = 0
+                        AND EXISTS (SELECT 1 FROM message_events e
+                                     WHERE e.workspace_id = m.workspace_id AND e.message_id = m.id
+                                       AND e.type = 'opened' AND e.audience_class = 'mpp')
+                       THEN 1 ELSE 0 END) AS apple_opened
          FROM messages m
          LEFT JOIN broadcast_sends s
            ON s.workspace_id = m.workspace_id AND s.broadcast_id = m.broadcast_id AND s.message_id = m.id

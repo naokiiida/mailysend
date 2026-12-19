@@ -69,6 +69,15 @@ export function classifyHit(input: ClassifyInput): { class: AudienceClass; reaso
     return { class: 'human', reason: 'Gmail image proxy, delayed — likely a real open' }
   }
 
+  // Apple Mail sends exactly this, with Mail Privacy Protection on or off, and
+  // both for its background load of an unread message and for a real open (seen
+  // on macOS 26.7 / Mail 16; the background load even came from the reader's own
+  // network). It cannot be split further, so it gets its own bucket rather than
+  // being called human or dropped.
+  if (ua.trim() === 'Mozilla/5.0') {
+    return { class: 'mpp', reason: 'Apple Mail: bare Mozilla/5.0, may be automatic' }
+  }
+
   if (MPP_UA.test(ua) || APPLE_PRIVATE_RELAY_UA.test(ua)) {
     return { class: 'mpp', reason: 'Apple Mail Privacy Protection' }
   }

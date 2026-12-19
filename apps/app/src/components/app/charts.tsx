@@ -347,7 +347,7 @@ export const BreakdownChart = ({
  */
 export const AUDIENCE_CLASS_LABEL: Record<string, string> = {
   human: 'Human',
-  mpp: 'Apple MPP',
+  mpp: 'Apple Mail (may be automatic)',
   proxy_prefetch: 'Gmail proxy',
   scanner: 'Security scanner',
   bot: 'Bot',

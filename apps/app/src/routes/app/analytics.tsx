@@ -45,7 +45,7 @@ type AudienceFilter = (typeof AUDIENCE_CLASSES)[number]
 const AUDIENCE_LABEL: Record<AudienceFilter, string> = {
   human: 'human',
   all: 'all',
-  mpp: 'apple mpp',
+  mpp: 'apple mail (may be automatic)',
   proxy_prefetch: 'gmail proxy',
   scanner: 'scanner',
   bot: 'bot',

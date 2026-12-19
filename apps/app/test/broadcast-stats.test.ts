@@ -179,3 +179,43 @@ describe('broadcast stats count what happened to each message', () => {
     expect(body.stats).toMatchObject({ sent: 3, delivered: 3, opened: 1 })
   })
 })
+
+/**
+ * Apple Mail sends a bare `Mozilla/5.0` both when Mail Privacy Protection loads
+ * the image in the background and when the reader really opens the message
+ * (seen on a real Mac: macOS 26.7, Mail 16, an unread message still produced a
+ * hit, from the reader's own network). Neither the user agent nor the IP tells
+ * them apart, so those opens are counted in their own bucket instead of as
+ * human opens. A click from the same message confirms a person was there.
+ */
+describe('opens that may be Apple Mail Privacy Protection', () => {
+  const mppOpen = async (messageId: string) => {
+    const now = new Date().toISOString()
+    await h.sql
+      .prepare(
+        `INSERT INTO message_events (event_id, workspace_id, message_id, type, recipient, occurred_at,
+                                     provider, audience_class, created_at)
+         VALUES (?, 'ws_default', ?, 'opened', '0', ?, 'internal', 'mpp', ?)`,
+      )
+      .bind(`mpp:${messageId}`, messageId, now, now)
+      .run()
+  }
+
+  it('counts an Apple-only open apart from human opens', async () => {
+    await seed([
+      { id: 'em_1', status: 'opened', rank: 50, delivered: true },
+      { id: 'em_2', status: 'opened', rank: 50, delivered: true, opens: 1 },
+      { id: 'em_3', status: 'delivered', rank: 40, delivered: true },
+    ])
+    await mppOpen('em_1')
+    const { stats } = await read()
+    expect(stats).toMatchObject({ delivered: 3, opened: 1, apple_opened: 1 })
+  })
+
+  it('treats a click as proof of an open, so that message leaves the Apple bucket', async () => {
+    await seed([{ id: 'em_1', status: 'clicked', rank: 60, delivered: true, clicks: 1 }])
+    await mppOpen('em_1')
+    const { stats } = await read()
+    expect(stats).toMatchObject({ opened: 1, clicked: 1, apple_opened: 0 })
+  })
+})
