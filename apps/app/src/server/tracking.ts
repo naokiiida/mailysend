@@ -27,6 +27,12 @@ const pixelResponse = () =>
     },
   })
 
+/** The requester IP, only while MS_DEBUG_TRACKING_IP is on (see env.ts). */
+const debugIp = (request: Request, env: Env): { ip?: string } => {
+  const ip = request.headers.get('cf-connecting-ip')
+  return env.MS_DEBUG_TRACKING_IP === '1' && ip ? { ip: ip.slice(0, 45) } : {}
+}
+
 export async function handleOpen(request: Request, env: Env, token: string): Promise<Response> {
   const claims = await verifyTrackingToken(env.MS_SECRET, token.replace(/\.gif$/, ''))
   // A forged or tampered token gets the pixel anyway. Returning a 403 would
@@ -61,6 +67,7 @@ export async function handleOpen(request: Request, env: Env, token: string): Pro
         provider_message_id: null,
         audience_class: hit.class,
         diagnostic: hit.reason,
+        ...debugIp(request, env),
         user_agent: (request.headers.get('user-agent') ?? '').slice(0, 512),
       },
     ],
@@ -105,6 +112,7 @@ export async function handleClick(request: Request, env: Env, token: string): Pr
         provider_message_id: null,
         audience_class: hit.class,
         diagnostic: hit.reason,
+        ...debugIp(request, env),
         link_url: destination.slice(0, 2048),
         user_agent: (request.headers.get('user-agent') ?? '').slice(0, 512),
       },

@@ -49,6 +49,18 @@ describe('the classifier reason is stored with the event', () => {
     expect(JSON.stringify(event)).not.toContain('17.0.0.1')
   })
 
+  it('stores the hit IP only while MS_DEBUG_TRACKING_IP is on', async () => {
+    h.env.MS_DEBUG_TRACKING_IP = '1'
+    await handleOpen(
+      new Request(`https://mail.acme.dev/o/${await token()}.gif`, {
+        headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '17.58.0.1' },
+      }),
+      h.env,
+      `${await token()}.gif`,
+    )
+    expect(sent[0]?.events[0]?.ip).toBe('17.58.0.1')
+  })
+
   it('a click carries the reason too', async () => {
     await h.env.CACHE.put(kvKey.link('ws_default', 'link_1'), 'https://acme.dev/post')
     const t = await token('link_1')
