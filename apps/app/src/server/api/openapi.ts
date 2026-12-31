@@ -37,6 +37,7 @@ import {
   Suppression,
   Tag,
   Template,
+  UpdateBroadcastRequest,
   UpdateContactRequest,
   UpdateDomainRequest,
   UpdateEmailRequest,
@@ -111,6 +112,7 @@ const SCHEMAS: Record<string, { schema: z.ZodType; io?: 'input' | 'output' }> = 
 
   Broadcast: { schema: Broadcast },
   CreateBroadcastRequest: { schema: CreateBroadcastRequest, io: 'input' },
+  UpdateBroadcastRequest: { schema: UpdateBroadcastRequest, io: 'input' },
   SendBroadcastRequest: { schema: SendBroadcastRequest, io: 'input' },
 
   Automation: { schema: Automation },
@@ -809,7 +811,7 @@ const broadcastPaths = () => ({
       tag: 'broadcasts',
       summary: 'Update a draft broadcast',
       parameters: [pathParam('id', 'A `bc_` id.')],
-      requestBody: body(ref('CreateBroadcastRequest')),
+      requestBody: body(ref('UpdateBroadcastRequest')),
       response: ref('Broadcast'),
     }),
     delete: operation({

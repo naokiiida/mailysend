@@ -3,6 +3,7 @@ import {
   type BroadcastVariant,
   CreateBroadcastRequest,
   SendBroadcastRequest,
+  UpdateBroadcastRequest,
 } from '@mailysend/contracts'
 import { doName, KV_TTL, kvKey, newId, parseScheduledAt, r2Key, stableHash } from '@mailysend/core'
 import { RANGE_COUNT } from '@mailysend/durable'
@@ -141,47 +142,76 @@ broadcasts.patch('/:id', async (c) => {
   // only editable one.
   if (row.status !== 'draft') throw apiError('broadcast_not_editable')
 
-  const body = CreateBroadcastRequest.partial().parse(await c.req.json())
-  const variants = validateVariants(body.variants)
-  const replyTo = body.reply_to
-    ? Array.isArray(body.reply_to)
-      ? body.reply_to
-      : [body.reply_to]
-    : null
+  const body = UpdateBroadcastRequest.parse(await c.req.json())
+  const variants = validateVariants(body.variants ?? undefined)
+  const abOff = body.variants === null
+
+  // `undefined` keeps what is stored, `null` clears it. `??` cannot tell the two
+  // apart, which is why this is spelled out.
+  const next = <T>(sent: T | undefined, stored: T): T => (sent === undefined ? stored : sent)
+
+  const audienceId = body.audience_id ?? row.audience_id
+  const segmentId = next(body.segment_id, row.segment_id)
+  // Checked against the pair that will be stored: moving to another audience
+  // while keeping the old one's segment is refused, not silently widened.
+  if (audienceId && (body.audience_id !== undefined || body.segment_id !== undefined)) {
+    await requireAudience(ctx, audienceId, segmentId ?? undefined)
+  }
+
+  const replyList = body.reply_to ? [body.reply_to].flat() : []
+  const replyTo =
+    body.reply_to === undefined
+      ? row.reply_to
+      : replyList.length > 0
+        ? JSON.stringify(replyList)
+        : null
   const now = new Date().toISOString()
 
   await ctx.sql
     .prepare(
-      `UPDATE broadcasts SET name = ?, from_address = ?, reply_to = ?, subject = ?, preview_text = ?,
-              template_id = ?, throttle_per_minute = ?, holdout_percent = ?, winner_metric = ?,
-              segment_id = ?, updated_at = ?
+      `UPDATE broadcasts SET name = ?, audience_id = ?, segment_id = ?, from_address = ?,
+              reply_to = ?, subject = ?, preview_text = ?, template_id = ?, throttle_per_minute = ?,
+              holdout_percent = ?, winner_metric = ?, updated_at = ?
          WHERE id = ? AND workspace_id = ? AND status = 'draft'`,
     )
     .bind(
-      body.name ?? row.name,
+      next(body.name, row.name),
+      audienceId,
+      segmentId,
       body.from ?? row.from_address,
-      replyTo ? JSON.stringify(replyTo) : row.reply_to,
+      replyTo,
       body.subject ?? row.subject,
-      body.preview_text ?? row.preview_text,
-      body.template_id ?? row.template_id,
+      next(body.preview_text, row.preview_text),
+      next(body.template_id, row.template_id),
       body.throttle_per_minute ?? row.throttle_per_minute,
-      body.holdout_percent ?? row.holdout_percent,
-      body.winner_metric ?? row.winner_metric,
-      body.segment_id ?? row.segment_id,
+      abOff ? 0 : (body.holdout_percent ?? row.holdout_percent),
+      abOff ? null : next(body.winner_metric, row.winner_metric),
       now,
       row.id,
       ctx.workspace.id,
     )
     .run()
 
-  if (body.html || body.text || variants) {
+  if (
+    body.subject !== undefined ||
+    body.html !== undefined ||
+    body.text !== undefined ||
+    variants
+  ) {
+    // Merged with what is stored, so sending one part does not erase the other.
+    const stored = await storedBody(ctx, row.id)
     await storeBodies(
       ctx,
       row.id,
-      { subject: body.subject ?? row.subject ?? '', html: body.html, text: body.text },
-      variants,
+      {
+        subject: body.subject ?? row.subject ?? '',
+        html: body.html ?? stored.html ?? undefined,
+        text: body.text ?? stored.text ?? undefined,
+      },
+      variants && (await keepVariantBodies(ctx, row.id, variants)),
     )
   }
+  if (abOff) await removeVariants(ctx, row.id)
 
   const fresh = await loadBroadcast(ctx, row.id)
   return json(toBroadcast(fresh))
@@ -573,6 +603,44 @@ async function storeBodies(
         { httpMetadata: { contentType: 'application/json' } },
       ),
     ),
+  )
+}
+
+/**
+ * A variant sent without a body keeps the one stored under its key. `GET` does
+ * not return variant bodies, so the composer cannot send them back, and saving a
+ * draft must not erase what the API put there.
+ */
+async function keepVariantBodies(
+  ctx: Ctx,
+  broadcastId: string,
+  variants: Variant[],
+): Promise<Variant[]> {
+  const { results } = await ctx.sql
+    .prepare(
+      'SELECT key, html, text FROM broadcast_variants WHERE workspace_id = ? AND broadcast_id = ?',
+    )
+    .bind(ctx.workspace.id, broadcastId)
+    .all<{ key: string; html: string | null; text: string | null }>()
+  return variants.map((variant) => {
+    const stored = results.find((candidate) => candidate.key === variant.key)
+    return {
+      ...variant,
+      html: variant.html ?? stored?.html ?? undefined,
+      text: variant.text ?? stored?.text ?? undefined,
+    }
+  })
+}
+
+async function removeVariants(ctx: Ctx, broadcastId: string): Promise<void> {
+  const variants = await loadVariants(ctx, broadcastId)
+  if (variants.length === 0) return
+  await ctx.sql
+    .prepare('DELETE FROM broadcast_variants WHERE workspace_id = ? AND broadcast_id = ?')
+    .bind(ctx.workspace.id, broadcastId)
+    .run()
+  await ctx.blob.delete(
+    variants.map((variant) => r2Key.broadcastBody(ctx.workspace.id, broadcastId, variant.key)),
   )
 }
 

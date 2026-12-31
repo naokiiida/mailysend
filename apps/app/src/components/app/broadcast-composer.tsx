@@ -186,6 +186,8 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
     return found
   }, [from, subject, audienceId, abEnabled, variants, weightTotal, scheduleMode, scheduledIso])
 
+  // A new broadcast leaves an empty field out. An existing draft has to say
+  // `null`, because a PATCH keeps whatever it is not told about.
   const buildBody = (): Record<string, unknown> => {
     const replyList = replyTo
       .split(',')
@@ -197,18 +199,23 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
       subject: subject.trim(),
       throttle_per_minute: Number(throttle) || undefined,
     }
-    if (name.trim()) body.name = name.trim()
-    if (segmentId !== NO_SEGMENT) body.segment_id = segmentId
-    if (replyList.length > 0) body.reply_to = replyList
-    if (previewText.trim()) body.preview_text = previewText.trim()
+    const optional = (key: string, value: unknown) => {
+      if (value) body[key] = value
+      else if (broadcast) body[key] = null
+    }
+    optional('name', name.trim())
+    optional('segment_id', segmentId !== NO_SEGMENT ? segmentId : undefined)
+    optional('reply_to', replyList.length > 0 ? replyList : undefined)
+    optional('preview_text', previewText.trim())
     // HTML and plain text are two parts of one message, not alternatives: both
     // are sent whichever tab is open. An empty text part is generated from the
     // HTML at send time.
     if (bodyMode === 'template') {
       if (templateId) body.template_id = templateId
     } else {
-      if (html) body.html = html
-      if (text) body.text = text
+      // An emptied box has to reach a stored draft as empty.
+      if (html || broadcast) body.html = html
+      if (text || broadcast) body.text = text
     }
     if (abEnabled) {
       body.variants = variants.map<BroadcastVariant>((variant) => ({
@@ -218,6 +225,8 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
       }))
       body.holdout_percent = Number(holdout) || 0
       body.winner_metric = winnerMetric
+    } else if (broadcast) {
+      body.variants = null
     }
     return body
   }
@@ -239,8 +248,11 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
   // Never optimistic: the rollback for "we already handed 28,700 messages to the
   // coordinator" does not exist.
   const send = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!broadcast) throw new Error('Save the draft before sending it.')
+      // The confirm dialog describes the form, so the form is what has to go
+      // out, including edits nobody pressed Save on.
+      await api.updateBroadcast(broadcast.id, buildBody())
       return api.sendBroadcast(broadcast.id, scheduledIso ? { scheduled_at: scheduledIso } : {})
     },
     onSuccess: (sent) => {

@@ -423,6 +423,25 @@ export const CreateBroadcastRequest = z.object({
   winner_metric: z.enum(['opens', 'clicks']).optional(),
 })
 
+/**
+ * `PATCH /v1/broadcasts/:id`. An omitted field is left as it was; `null` clears
+ * it. Without the second, a draft could be narrowed to a segment, given a
+ * reply-to or split into variants, and never put back.
+ */
+export const UpdateBroadcastRequest = CreateBroadcastRequest.partial().extend({
+  name: z.string().max(200).nullable().optional(),
+  segment_id: SegmentId.nullable().optional(),
+  reply_to: z
+    .union([emailAddress, z.array(emailAddress)])
+    .nullable()
+    .optional(),
+  preview_text: z.string().max(200).nullable().optional(),
+  template_id: TemplateId.nullable().optional(),
+  /** `null` turns the A/B test off, taking its holdout and winner metric with it. */
+  variants: z.array(BroadcastVariant).min(2).max(4).nullable().optional(),
+  winner_metric: z.enum(['opens', 'clicks']).nullable().optional(),
+})
+
 export const SendBroadcastRequest = z.object({ scheduled_at: z.string().optional() })
 
 // ---------------------------------------------------------------------------
