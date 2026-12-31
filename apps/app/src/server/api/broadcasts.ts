@@ -9,6 +9,7 @@ import { doName, KV_TTL, kvKey, newId, parseScheduledAt, r2Key, stableHash } fro
 import { RANGE_COUNT } from '@mailysend/durable'
 import { z } from 'zod'
 import { requireRole, requireScope } from '../auth.ts'
+import { loadBroadcastContent } from '../broadcast-content.ts'
 import { resolveRecipients, startBroadcast } from '../broadcast-start.ts'
 import type { Ctx } from '../context.ts'
 import { acceptEmail } from '../send/accept.ts'
@@ -182,7 +183,9 @@ broadcasts.patch('/:id', async (c) => {
       replyTo,
       body.subject ?? row.subject,
       next(body.preview_text, row.preview_text),
-      next(body.template_id, row.template_id),
+      // Writing a body moves a draft off its template, which would otherwise
+      // keep winning over what was just written.
+      next(body.template_id, body.html || body.text ? null : row.template_id),
       body.throttle_per_minute ?? row.throttle_per_minute,
       abOff ? 0 : (body.holdout_percent ?? row.holdout_percent),
       abOff ? null : next(body.winner_metric, row.winner_metric),
@@ -259,6 +262,9 @@ broadcasts.post('/:id/send', async (c) => {
   if (body.scheduled_at && !scheduled) throw apiError('validation_error', { param: 'scheduled_at' })
   if (scheduled && scheduled.at.getTime() < Date.now())
     throw apiError('scheduling_in_past', { param: 'scheduled_at' })
+
+  const content = await loadBroadcastContent(ctx.sql, ctx.blob, ctx.workspace.id, row)
+  if (!content) throw apiError('no_content')
 
   const range = await resolveRecipients(startScope(ctx), row)
   if (range.total === 0) {
@@ -347,7 +353,9 @@ broadcasts.post('/:id/test', async (c) => {
   const { to } = TestSendRequest.parse(await c.req.json())
 
   const variantKey = c.req.query('variant')
-  const body = await readBody(ctx, row.id, variantKey)
+  const body = row.template_id
+    ? await renderedTemplate(ctx, row, variantKey)
+    : await readBody(ctx, row.id, variantKey)
   if (!row.from_address) throw apiError('missing_required_field', { param: 'from' })
   if (!body.html && !body.text) throw apiError('no_content')
 
@@ -632,6 +640,26 @@ async function storedBody(
   return { html: parsed.html ?? null, text: parsed.text ?? null }
 }
 
+/** A template as a test send shows it: no contact, so merge fields are empty. */
+async function renderedTemplate(
+  ctx: Ctx,
+  row: BroadcastRow,
+  variantKey: string | undefined,
+): Promise<{ subject: string; html?: string; text?: string }> {
+  const content = await loadBroadcastContent(ctx.sql, ctx.blob, ctx.workspace.id, row)
+  if (!content) throw apiError('no_content')
+  const subject = variantKey ? (await readBody(ctx, row.id, variantKey)).subject : row.subject
+  const rendered = await content.render(subject, {
+    unsubscribe_url: '{{unsubscribe_url}}',
+    unsubscribe: '{{unsubscribe}}',
+  })
+  return {
+    subject: rendered.subject,
+    html: rendered.html ?? undefined,
+    text: rendered.text ?? undefined,
+  }
+}
+
 async function readBody(
   ctx: Ctx,
   broadcastId: string,
@@ -808,6 +836,7 @@ const toBroadcast = (row: BroadcastRow) => ({
   from: row.from_address,
   subject: row.subject,
   preview_text: row.preview_text,
+  template_id: row.template_id,
   reply_to: row.reply_to ? (JSON.parse(row.reply_to) as string[]) : null,
   status: row.status,
   throttle_per_minute: row.throttle_per_minute,

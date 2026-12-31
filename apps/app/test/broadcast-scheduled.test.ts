@@ -1,4 +1,4 @@
-import { doName, newId } from '@mailysend/core'
+import { doName, newId, r2Key } from '@mailysend/core'
 import { BroadcastActor, BroadcastCounterActor } from '@mailysend/durable'
 import { NodeActorRegistry } from '@mailysend/platform/node'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -188,6 +188,11 @@ describe('scheduled broadcasts', () => {
 
   it('still lets the API schedule one, and the tick then starts it', async () => {
     const { broadcastId } = await seed(['a@example.com'], minutesFromNow(60), 'draft')
+    // Sending needs something to send; `POST /v1/broadcasts` stores this.
+    await h.blob.put(
+      r2Key.broadcastBody(WS, broadcastId),
+      JSON.stringify({ subject: 'Hello', html: '<p>Hi</p>', text: null }),
+    )
     const res = await h.fetch(`/v1/broadcasts/${broadcastId}/send`, {
       method: 'POST',
       cookie,

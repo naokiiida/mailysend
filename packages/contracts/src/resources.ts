@@ -370,6 +370,8 @@ export const Broadcast = z.object({
   subject: z.string().nullable(),
   reply_to: z.array(z.string()).nullable(),
   preview_text: z.string().nullable().optional(),
+  /** The template rendered at send time. It takes precedence over a stored body. */
+  template_id: TemplateId.nullable().optional(),
   /** The stored body. Returned by `GET /broadcasts/:id`, not by the list. */
   html: z.string().nullable().optional(),
   text: z.string().nullable().optional(),

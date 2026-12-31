@@ -1,7 +1,7 @@
-import { doName, kvKey, r2Key } from '@mailysend/core'
+import { doName, kvKey } from '@mailysend/core'
 import type { PageJob } from '@mailysend/durable'
 import type { QueueBatch } from '@mailysend/platform'
-import { renderHandlebars } from '@mailysend/templates'
+import { loadBroadcastContent } from '../broadcast-content.ts'
 import { buildContext, tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
 import { acceptEmail } from '../send/accept.ts'
@@ -54,21 +54,6 @@ function mergeData(contact: {
   return { ...fields, contact: fields, ...PASSTHROUGH }
 }
 
-/**
- * Renders one part for one contact. The template engine is an interpreter over
- * a parse cache keyed by source, so the body is parsed once per isolate, not
- * once per contact. Never throws: a parse failure falls back to the source with
- * mustaches stripped, per the engine's contract.
- */
-function renderPart(
-  source: string | null | undefined,
-  data: Record<string, unknown>,
-  asHtml: boolean,
-): string | null {
-  if (!source) return source ?? null
-  return renderHandlebars(source, { data, escape: asHtml }).output
-}
-
 /** Bounded so one page fits comfortably inside a Worker invocation. */
 const PAGE_SIZE = 200
 
@@ -113,7 +98,7 @@ async function sendPage(
 
   const broadcast = await sql
     .prepare(
-      `SELECT audience_id, segment_id, from_address, subject, reply_to
+      `SELECT audience_id, segment_id, from_address, subject, reply_to, template_id
          FROM broadcasts WHERE workspace_id = ? AND id = ?`,
     )
     .bind(job.workspaceId, job.broadcastId)
@@ -123,6 +108,7 @@ async function sendPage(
       from_address: string | null
       subject: string | null
       reply_to: string | null
+      template_id: string | null
     }>()
   if (!broadcast) throw new Error(`broadcast ${job.broadcastId} no longer exists`)
 
@@ -154,17 +140,14 @@ async function sendPage(
 
   if (contacts.length === 0) return { cursor: job.until, count: 0, exhausted: true }
 
-  // The rendered body lives in R2 rather than in a column, because a broadcast
-  // body is routinely hundreds of kilobytes and every page worker reads it once
-  // per page rather than once per contact.
-  const bodyKey = r2Key.broadcastBody(job.workspaceId, job.broadcastId)
-  const body = await env.BUCKET.get(bodyKey)
-  if (!body) throw new Error(`broadcast body ${bodyKey} is missing`)
-  const rendered = (await body.json()) as {
-    subject: string | null
-    html: string | null
-    text: string | null
-  }
+  // Read once per page rather than once per contact: a broadcast body is
+  // routinely hundreds of kilobytes. Nothing to send is an error, never a blank
+  // message.
+  const content = await loadBroadcastContent(sql, env.BUCKET, job.workspaceId, {
+    id: job.broadcastId,
+    template_id: broadcast.template_id,
+  })
+  if (!content) throw new Error(`broadcast ${job.broadcastId} has no content to send`)
   // The sender lives on the broadcast row, not in the stored body: the body is
   // written from the content fields only, and editing `from` afterwards updates
   // the row alone. Reading it here keeps the two from drifting apart.
@@ -188,15 +171,14 @@ async function sendPage(
     if (claim.meta.changes === 0) continue
 
     try {
-      const data = mergeData(contact)
-      const html = renderPart(rendered.html, data, true)
-      const text = renderPart(rendered.text, data, false)
+      const { subject, html, text } = await content.render(broadcast.subject, mergeData(contact))
+      if (!html?.trim() && !text?.trim()) throw new Error('the message rendered empty')
       const accepted = await acceptEmail(
         ctx,
         {
           from: broadcast.from_address,
           to: [contact.email],
-          subject: renderPart(rendered.subject ?? broadcast.subject ?? '', data, false) ?? '',
+          subject,
           ...(html ? { html } : {}),
           ...(text ? { text } : {}),
           ...(replyTo?.length ? { reply_to: replyTo } : {}),
