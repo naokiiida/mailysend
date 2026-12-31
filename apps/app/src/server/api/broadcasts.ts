@@ -441,8 +441,8 @@ const actorFor = (ctx: Ctx, broadcastId: string) =>
  * Pause, resume and cancel all write the KV flag first.
  *
  * A page worker in flight has already left the coordinator behind; the flag is
- * the only thing it re-reads, and its 5s TTL is what bounds how long a paused
- * broadcast keeps sending.
+ * the only thing it re-reads. KV is eventually consistent, so a page starting in
+ * another location can miss a new flag for about a minute.
  */
 async function flip(
   ctx: Ctx,

@@ -53,6 +53,12 @@ export class NodeKv implements Kv {
   }
 
   async put(key: string, value: string | ArrayBuffer | ReadableStream, options: KvPutOptions = {}) {
+    // Workers KV refuses these. Accepting them here let a 5 second TTL pass every
+    // test and fail in production.
+    if (options.expirationTtl !== undefined && options.expirationTtl < 60) {
+      throw new Error(`KV expirationTtl must be at least 60 seconds, got ${options.expirationTtl}`)
+    }
+
     let stored: string
     if (typeof value === 'string') stored = value
     else if (value instanceof ArrayBuffer) stored = new TextDecoder().decode(value)
