@@ -13,6 +13,7 @@ import { eventId } from '@mailysend/events'
 import type { QueueBatch, Sql } from '@mailysend/platform'
 import { buildMime, type OutboundMessage, type ProviderName, SendError } from '@mailysend/providers'
 import {
+  decodeEntities,
   htmlToText,
   injectTracking,
   injectUnsubscribe,
@@ -449,7 +450,10 @@ async function buildOutbound(
         if (!url || seen.has(url) || !/^https?:/i.test(url)) continue
         seen.add(url)
         const linkId = newId('link')
-        links.push({ id: linkId, url })
+        // The attribute value is HTML source: `&amp;` there means `&`, and the
+        // redirect has to go where the browser would have. The rewrite map
+        // stays keyed on the source text, which is what the rewriter is given.
+        links.push({ id: linkId, url: decodeEntities(url) })
         pending.push(
           signTrackingToken(env.MS_SECRET, {
             emailId: envelope.email_id,
