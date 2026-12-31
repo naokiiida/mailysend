@@ -109,6 +109,20 @@ describe('PATCH /v1/broadcasts/:id', () => {
     expect(after.winner_metric).toBeNull()
   })
 
+  it('keeps a variant body the request does not mention', async () => {
+    const variants = [
+      { key: 'a', subject: 'A', weight: 50, html: '<p>only a</p>' },
+      { key: 'b', subject: 'B', weight: 50 },
+    ]
+    const id = await create({ variants })
+    await patch(id, { variants: variants.map(({ html, ...rest }) => rest) })
+    const stored = await h.sql
+      .prepare('SELECT html FROM broadcast_variants WHERE broadcast_id = ? AND key = ?')
+      .bind(id, 'a')
+      .first<{ html: string | null }>()
+    expect(stored?.html).toBe('<p>only a</p>')
+  })
+
   it('keeps the other part when one part is sent, and clears it when sent empty', async () => {
     const id = await create()
     await patch(id, { html: '<p>v2</p>' })
