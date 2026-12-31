@@ -1,4 +1,5 @@
 import { DEFAULT_WORKSPACE, monthKey, r2Key } from '@mailysend/core'
+import { promoteDueWinners } from './broadcast-ab.ts'
 import { startBroadcast } from './broadcast-start.ts'
 import { tenancyFor } from './context.ts'
 import type { Env } from './env.ts'
@@ -39,6 +40,7 @@ export async function runCron(cron: string, env: Env): Promise<void> {
 
   await sweepExpired(env)
   await startDueBroadcasts(env)
+  await promoteDueWinners(env, tenancyFor(env).db(DEFAULT_WORKSPACE), DEFAULT_WORKSPACE)
   if (await claimDailyRun(env)) await dailyMaintenance(env)
 }
 

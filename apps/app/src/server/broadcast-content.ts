@@ -1,6 +1,7 @@
 import { r2Key } from '@mailysend/core'
 import type { Blob, Sql } from '@mailysend/platform'
 import { renderHandlebars, renderTemplate } from '@mailysend/templates'
+import type { VariantContent } from './broadcast-ab.ts'
 
 /**
  * What a broadcast says, wherever it is kept.
@@ -19,8 +20,15 @@ export interface RenderedContent {
 }
 
 export interface BroadcastContent {
-  /** `subject` is the broadcast's own, which wins over a template's. */
-  render(subject: string | null, data: Record<string, unknown>): Promise<RenderedContent>
+  /**
+   * `subject` is the broadcast's own, which wins over a template's. A variant's
+   * subject, and its body where it has one, win over both.
+   */
+  render(
+    subject: string | null,
+    data: Record<string, unknown>,
+    variant?: VariantContent,
+  ): Promise<RenderedContent>
 }
 
 /**
@@ -38,31 +46,63 @@ function renderPart(
   return renderHandlebars(source, { data, escape: asHtml }).output
 }
 
-/** Null when there is nothing to send. A template takes precedence over a body. */
+const hasBody = (part: { html: string | null; text: string | null }): boolean =>
+  Boolean(part.html?.trim() || part.text?.trim())
+
+interface StoredBody {
+  subject: string | null
+  html: string | null
+  text: string | null
+}
+
+/** A body held as source: the broadcast's own, a variant's, or both merged. */
+function renderBody(
+  body: StoredBody,
+  subject: string | null,
+  data: Record<string, unknown>,
+  variant?: VariantContent,
+): RenderedContent {
+  return {
+    subject: renderPart(variant?.subject ?? body.subject ?? subject, data, false) ?? '',
+    html: renderPart(variant?.html ?? body.html, data, true),
+    text: renderPart(variant?.text ?? body.text, data, false),
+  }
+}
+
+/**
+ * Null when there is nothing to send: no template or stored body, and at least
+ * one variant (or the only message) without a body of its own.
+ */
 export async function loadBroadcastContent(
   sql: Sql,
   bucket: Blob,
   workspaceId: string,
   broadcast: { id: string; template_id: string | null },
+  variants: VariantContent[] = [],
 ): Promise<BroadcastContent | null> {
-  if (broadcast.template_id) return loadTemplate(sql, workspaceId, broadcast.template_id)
+  const variantsSuffice = variants.length > 0 && variants.every(hasBody)
+
+  if (broadcast.template_id) {
+    const template = await loadTemplate(sql, workspaceId, broadcast.template_id)
+    if (!template && !variantsSuffice) return null
+    return {
+      render: async (subject, data, variant) => {
+        if (variant && hasBody(variant)) {
+          return renderBody({ subject: null, html: null, text: null }, subject, data, variant)
+        }
+        if (!template) throw new Error(`template ${broadcast.template_id} has no published version`)
+        return template.render(variant?.subject ?? subject, data)
+      },
+    }
+  }
 
   const object = await bucket.get(r2Key.broadcastBody(workspaceId, broadcast.id))
-  if (!object) return null
-  const stored = (await object.json()) as {
-    subject: string | null
-    html: string | null
-    text: string | null
-  }
-  if (!stored.html?.trim() && !stored.text?.trim()) return null
+  const stored = object
+    ? ((await object.json()) as StoredBody)
+    : { subject: null, html: null, text: null }
+  if (!hasBody(stored) && !variantsSuffice) return null
 
-  return {
-    render: async (subject, data) => ({
-      subject: renderPart(stored.subject ?? subject, data, false) ?? '',
-      html: renderPart(stored.html, data, true),
-      text: renderPart(stored.text, data, false),
-    }),
-  }
+  return { render: async (subject, data, variant) => renderBody(stored, subject, data, variant) }
 }
 
 /** The published version at the moment of reading, so a later edit reaches later pages. */
