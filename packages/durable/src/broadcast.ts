@@ -43,6 +43,10 @@ export interface BroadcastState {
   totalRecipients: number
   startedAt: number | null
   completedAt: number | null
+  /** When the first pass finished. An A/B evaluation window counts from here. */
+  testCompletedAt?: number
+  /** Set on the second pass: the variant the held-back contacts are being sent. */
+  holdoutVariant?: string
 }
 
 export interface PageJob {
@@ -52,6 +56,8 @@ export interface PageJob {
   after: string
   until: string
   limit: number
+  /** Present on the second pass of an A/B test. */
+  holdoutVariant?: string
 }
 
 export class BroadcastActor extends Actor {
@@ -117,14 +123,41 @@ export class BroadcastActor extends Actor {
     await this.storage.deleteAlarm()
   }
 
+  /**
+   * Walks the ranges a second time to send the held-back contacts `variant`.
+   * Only from a finished first pass, so calling it twice does nothing.
+   */
+  async promote(variant: string): Promise<void> {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const state = await this.read<BroadcastState | null>('state', null)
+      if (state?.status !== 'complete' || state.holdoutVariant) return
+      state.status = 'sending'
+      state.completedAt = null
+      state.holdoutVariant = variant
+      const ranges = await this.storage.list<RangeCursor>({ prefix: 'range:' })
+      await this.storage.put({
+        state,
+        ...Object.fromEntries(
+          [...ranges].map(([key, range]) => [key, { ...range, cursor: '', done: false }]),
+        ),
+      })
+      await this.storage.setAlarm(Date.now() + 100)
+    })
+  }
+
   /** Called by a page worker when it finishes a page. One write per page. */
   async advance(
     rangeIndex: number,
     lastId: string,
     dispatched: number,
     exhausted: boolean,
+    holdout = false,
   ): Promise<void> {
     await this.ctx.blockConcurrencyWhile(async () => {
+      // A late report from the other pass would move this pass's cursor past
+      // contacts it has not reached.
+      const state = await this.read<BroadcastState | null>('state', null)
+      if (Boolean(state?.holdoutVariant) !== holdout) return
       const key = `range:${String(rangeIndex).padStart(2, '0')}`
       const range = await this.storage.get<RangeCursor>(key)
       if (!range) return
@@ -171,13 +204,22 @@ export class BroadcastActor extends Actor {
     if (pending.length === 0) {
       state.status = 'complete'
       state.completedAt = Date.now()
+      state.testCompletedAt ??= state.completedAt
       await this.storage.put('state', state)
+      // With contacts still held back for an A/B winner the broadcast is not
+      // sent: it stays `sending` until the second pass finishes. After that
+      // pass, anyone still flagged has unsubscribed and is not waited for.
+      const unfinished = state.holdoutVariant
+        ? ''
+        : `AND NOT EXISTS (SELECT 1 FROM broadcast_sends s
+                             WHERE s.workspace_id = broadcasts.workspace_id
+                               AND s.broadcast_id = broadcasts.id AND s.holdout = 1)`
       // The row the dashboard lists is in the database, not in this actor, so
       // completion has to be written there. `status = 'sending'` makes it a
       // no-op for a broadcast that was canceled in the meantime.
       await this.env.DB?.prepare(
         `UPDATE broadcasts SET status = 'sent', sent_at = ?, updated_at = ?
-           WHERE id = ? AND workspace_id = ? AND status = 'sending'`,
+           WHERE id = ? AND workspace_id = ? AND status = 'sending' ${unfinished}`,
       )
         .bind(
           new Date(state.completedAt).toISOString(),
@@ -212,6 +254,7 @@ export class BroadcastActor extends Actor {
         after: range.cursor || range.start,
         until: range.end,
         limit: perRange,
+        ...(state.holdoutVariant ? { holdoutVariant: state.holdoutVariant } : {}),
       }))
       // A real queue binding rather than a hook function: bindings are the one
       // thing a Durable Object's `env` carries on Workers and Node alike.

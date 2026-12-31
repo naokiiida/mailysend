@@ -1,6 +1,7 @@
 import { doName, kvKey } from '@mailysend/core'
 import type { PageJob } from '@mailysend/durable'
 import type { QueueBatch } from '@mailysend/platform'
+import { assignVariant, isHeldOut, loadVariantContent } from '../broadcast-ab.ts'
 import { loadBroadcastContent } from '../broadcast-content.ts'
 import { buildContext, tenancyFor } from '../context.ts'
 import type { Env } from '../env.ts'
@@ -75,7 +76,13 @@ export async function consumeBroadcastPages(batch: QueueBatch<PageJob>, env: Env
 
       const sent = await sendPage(job, env)
       const coordinator = env.BROADCAST.get(doName('Broadcast', job.workspaceId, job.broadcastId))
-      await coordinator.advance(job.rangeIndex, sent.cursor, sent.count, sent.exhausted)
+      await coordinator.advance(
+        job.rangeIndex,
+        sent.cursor,
+        sent.count,
+        sent.exhausted,
+        Boolean(job.holdoutVariant),
+      )
       message.ack()
     } catch (err) {
       console.error('[broadcast] page failed', err)
@@ -98,7 +105,8 @@ async function sendPage(
 
   const broadcast = await sql
     .prepare(
-      `SELECT audience_id, segment_id, from_address, subject, reply_to, template_id
+      `SELECT audience_id, segment_id, from_address, subject, reply_to, template_id,
+              holdout_percent
          FROM broadcasts WHERE workspace_id = ? AND id = ?`,
     )
     .bind(job.workspaceId, job.broadcastId)
@@ -109,21 +117,35 @@ async function sendPage(
       subject: string | null
       reply_to: string | null
       template_id: string | null
+      holdout_percent: number
     }>()
   if (!broadcast) throw new Error(`broadcast ${job.broadcastId} no longer exists`)
+
+  // The second pass of an A/B test walks the same ranges, but only over the
+  // contacts held back the first time. Who is in that set was settled then, so
+  // the segment is not consulted again.
+  const holdout = Boolean(job.holdoutVariant)
+  const segmentId = holdout ? null : broadcast.segment_id
 
   const { results: contacts } = await sql
     .prepare(
       `SELECT c.id, c.email, c.first_name, c.last_name, c.data
          FROM contacts c
-         ${broadcast.segment_id ? 'JOIN segment_members sm ON sm.contact_id = c.id AND sm.segment_id = ?' : ''}
+         ${segmentId ? 'JOIN segment_members sm ON sm.contact_id = c.id AND sm.segment_id = ?' : ''}
+         ${
+           holdout
+             ? `JOIN broadcast_sends h ON h.workspace_id = c.workspace_id AND h.contact_id = c.id
+                  AND h.broadcast_id = ? AND h.holdout = 1`
+             : ''
+}
         WHERE c.workspace_id = ? AND c.audience_id = ?
           AND c.id > ? AND c.id <= ?
           AND c.unsubscribed = 0
         ORDER BY c.id ASC LIMIT ?`,
     )
     .bind(
-      ...(broadcast.segment_id ? [broadcast.segment_id] : []),
+      ...(segmentId ? [segmentId] : []),
+      ...(holdout ? [job.broadcastId] : []),
       job.workspaceId,
       broadcast.audience_id,
       job.after,
@@ -143,10 +165,14 @@ async function sendPage(
   // Read once per page rather than once per contact: a broadcast body is
   // routinely hundreds of kilobytes. Nothing to send is an error, never a blank
   // message.
-  const content = await loadBroadcastContent(sql, env.BUCKET, job.workspaceId, {
-    id: job.broadcastId,
-    template_id: broadcast.template_id,
-  })
+  const variants = await loadVariantContent(sql, job.workspaceId, job.broadcastId)
+  const content = await loadBroadcastContent(
+    sql,
+    env.BUCKET,
+    job.workspaceId,
+    { id: job.broadcastId, template_id: broadcast.template_id },
+    variants,
+  )
   if (!content) throw new Error(`broadcast ${job.broadcastId} has no content to send`)
   // The sender lives on the broadcast row, not in the stored body: the body is
   // written from the content fields only, and editing `from` afterwards updates
@@ -156,22 +182,53 @@ async function sendPage(
 
   let count = 0
   for (const contact of contacts) {
+    const held =
+      !holdout &&
+      variants.length > 0 &&
+      isHeldOut(contact.id, job.broadcastId, broadcast.holdout_percent)
+    const variant = holdout
+      ? (variants.find((candidate) => candidate.key === job.holdoutVariant) ?? null)
+      : held
+        ? null
+        : assignVariant(contact.id, job.broadcastId, variants)
+
     // `broadcast_sends` is the duplicate guard. Claiming the row *before*
     // accepting the send means a re-enumerated range cannot send twice, and a
     // crash between the two leaves an unsent claim that the reconciler finds —
-    // which is the safe direction to fail.
-    const claim = await sql
-      .prepare(
-        `INSERT INTO broadcast_sends (workspace_id, broadcast_id, contact_id, variant, created_at)
-         VALUES (?,?,?,?,?)
-         ON CONFLICT (workspace_id, broadcast_id, contact_id) DO NOTHING`,
-      )
-      .bind(job.workspaceId, job.broadcastId, contact.id, 'default', new Date().toISOString())
-      .run()
-    if (claim.meta.changes === 0) continue
+    // which is the safe direction to fail. A held-back contact already has a
+    // row, so its claim is the one update that clears the flag.
+    const claim = holdout
+      ? await sql
+          .prepare(
+            `UPDATE broadcast_sends SET holdout = 0, variant = ?
+              WHERE workspace_id = ? AND broadcast_id = ? AND contact_id = ? AND holdout = 1`,
+          )
+          .bind(job.holdoutVariant, job.workspaceId, job.broadcastId, contact.id)
+          .run()
+      : await sql
+          .prepare(
+            `INSERT INTO broadcast_sends
+               (workspace_id, broadcast_id, contact_id, variant, holdout, created_at)
+             VALUES (?,?,?,?,?,?)
+             ON CONFLICT (workspace_id, broadcast_id, contact_id) DO NOTHING`,
+          )
+          .bind(
+            job.workspaceId,
+            job.broadcastId,
+            contact.id,
+            held ? null : (variant?.key ?? 'default'),
+            held ? 1 : 0,
+            new Date().toISOString(),
+          )
+          .run()
+    if (claim.meta.changes === 0 || held) continue
 
     try {
-      const { subject, html, text } = await content.render(broadcast.subject, mergeData(contact))
+      const { subject, html, text } = await content.render(
+        broadcast.subject,
+        mergeData(contact),
+        variant ?? undefined,
+      )
       if (!html?.trim() && !text?.trim()) throw new Error('the message rendered empty')
       const accepted = await acceptEmail(
         ctx,

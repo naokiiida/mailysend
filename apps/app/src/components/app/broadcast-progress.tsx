@@ -227,16 +227,26 @@ export const BroadcastProgress = ({ broadcast }: { broadcast: BroadcastRecord })
               />
             ))}
 
-            <Callout variant="info" title="no winner has been chosen">
+            <Callout
+              variant="info"
+              title={
+                current.winner_variant
+                  ? `variant ${current.winner_variant} won on ${current.winner_metric ?? 'opens'}`
+                  : current.ab_inconclusive
+                    ? 'inconclusive'
+                    : 'no winner has been chosen'
+              }
+            >
               <p className="m-0">
                 The bars are the test allocation — the share of the cohort each variant was given —
-                not a result. This broadcast reports no per-variant opens or clicks, so nothing here
-                says which subject line won, and a variant that is ahead partway through a send is
-                not a winner: early opens skew towards the fastest, most engaged readers.
+                not a result.
+                {current.ab_inconclusive
+                  ? ' The variants were too close to tell apart, so the holdout was sent the one that was slightly ahead.'
+                  : ''}
               </p>
               <p className="m-0 mt-1.5">
                 {current.holdout_percent
-                  ? `${current.holdout_percent}% of the list is held back and gets the winning variant once one is declared on ${current.winner_metric ?? 'opens'}.`
+                  ? `${current.holdout_percent}% of the list is held back. A winner is picked on ${current.winner_metric ?? 'opens'} four hours after the test messages go out, and the rest of the list gets it.`
                   : 'The holdout is 0%, so there is no population left to send a winner to — this test can only ever be a report.'}
               </p>
             </Callout>
