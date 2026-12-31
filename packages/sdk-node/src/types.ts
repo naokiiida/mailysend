@@ -597,7 +597,28 @@ export interface CreateBroadcastRequest {
   winner_metric?: 'opens' | 'clicks'
 }
 
-export type UpdateBroadcastRequest = Partial<CreateBroadcastRequest>
+/** An omitted field is left as it was; `null` clears it. */
+export type UpdateBroadcastRequest = Partial<
+  Omit<
+    CreateBroadcastRequest,
+    | 'name'
+    | 'segment_id'
+    | 'reply_to'
+    | 'preview_text'
+    | 'template_id'
+    | 'variants'
+    | 'winner_metric'
+  >
+> & {
+  [K in
+    | 'name'
+    | 'segment_id'
+    | 'reply_to'
+    | 'preview_text'
+    | 'template_id'
+    | 'variants'
+    | 'winner_metric']?: CreateBroadcastRequest[K] | null
+}
 
 export interface SendBroadcastRequest {
   scheduled_at?: string
