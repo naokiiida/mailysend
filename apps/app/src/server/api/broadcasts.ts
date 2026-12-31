@@ -208,7 +208,7 @@ broadcasts.patch('/:id', async (c) => {
         html: body.html ?? stored.html ?? undefined,
         text: body.text ?? stored.text ?? undefined,
       },
-      variants,
+      variants && (await keepVariantBodies(ctx, row.id, variants)),
     )
   }
   if (abOff) await removeVariants(ctx, row.id)
@@ -604,6 +604,32 @@ async function storeBodies(
       ),
     ),
   )
+}
+
+/**
+ * A variant sent without a body keeps the one stored under its key. `GET` does
+ * not return variant bodies, so the composer cannot send them back, and saving a
+ * draft must not erase what the API put there.
+ */
+async function keepVariantBodies(
+  ctx: Ctx,
+  broadcastId: string,
+  variants: Variant[],
+): Promise<Variant[]> {
+  const { results } = await ctx.sql
+    .prepare(
+      'SELECT key, html, text FROM broadcast_variants WHERE workspace_id = ? AND broadcast_id = ?',
+    )
+    .bind(ctx.workspace.id, broadcastId)
+    .all<{ key: string; html: string | null; text: string | null }>()
+  return variants.map((variant) => {
+    const stored = results.find((candidate) => candidate.key === variant.key)
+    return {
+      ...variant,
+      html: variant.html ?? stored?.html ?? undefined,
+      text: variant.text ?? stored?.text ?? undefined,
+    }
+  })
 }
 
 async function removeVariants(ctx: Ctx, broadcastId: string): Promise<void> {
