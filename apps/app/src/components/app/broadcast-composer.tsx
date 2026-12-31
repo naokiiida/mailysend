@@ -95,9 +95,9 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
   const [html, setHtml] = useState(broadcast?.html ?? '')
   const [text, setText] = useState(broadcast?.text ?? '')
   const [bodyMode, setBodyMode] = useState<BodyMode>(
-    broadcast?.text && !broadcast?.html ? 'text' : 'html',
+    broadcast?.template_id ? 'template' : broadcast?.text && !broadcast?.html ? 'text' : 'html',
   )
-  const [templateId, setTemplateId] = useState('')
+  const [templateId, setTemplateId] = useState(broadcast?.template_id ?? '')
 
   const [throttle, setThrottle] = useState(String(broadcast?.throttle_per_minute ?? 5000))
 
@@ -166,6 +166,7 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
     if (!from) found.push('Pick a verified sending domain and a local part for the From address.')
     if (!subject.trim()) found.push('A subject is required.')
     if (!audienceId) found.push('Choose the audience this goes to.')
+    if (bodyMode === 'template' && !templateId) found.push('Choose a template.')
     if (abEnabled) {
       if (variants.length < 2) found.push('An A/B test needs at least two variants.')
       if (weightTotal !== 100) found.push(`Variant weights add up to ${weightTotal}, not 100.`)
@@ -184,7 +185,18 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
       }
     }
     return found
-  }, [from, subject, audienceId, abEnabled, variants, weightTotal, scheduleMode, scheduledIso])
+  }, [
+    from,
+    subject,
+    audienceId,
+    bodyMode,
+    templateId,
+    abEnabled,
+    variants,
+    weightTotal,
+    scheduleMode,
+    scheduledIso,
+  ])
 
   // A new broadcast leaves an empty field out. An existing draft has to say
   // `null`, because a PATCH keeps whatever it is not told about.
@@ -213,6 +225,7 @@ export const BroadcastComposer = ({ broadcast }: { broadcast?: BroadcastRecord }
     if (bodyMode === 'template') {
       if (templateId) body.template_id = templateId
     } else {
+      if (broadcast) body.template_id = null
       // An emptied box has to reach a stored draft as empty.
       if (html || broadcast) body.html = html
       if (text || broadcast) body.text = text

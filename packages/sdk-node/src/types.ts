@@ -560,6 +560,8 @@ export interface Broadcast {
   subject: string | null
   reply_to: string[] | null
   preview_text?: string | null
+  /** The template rendered at send time. It takes precedence over a stored body. */
+  template_id?: string | null
   status: BroadcastStatus
   created_at: string
   scheduled_at: string | null
